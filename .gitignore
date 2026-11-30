@@ -1,0 +1,7 @@
+/target/
+/dist/
+**/node_modules/
+.env
+*.local
+# Design mock-ups exported from the design tool contain internal sample data; kept out of the public repo.
+/Vexil.html

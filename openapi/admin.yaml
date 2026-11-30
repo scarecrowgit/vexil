@@ -1,0 +1,2921 @@
+openapi: 3.1.0
+info:
+  title: Vexil Admin API
+  version: 0.1.0-draft
+  summary: Management API for people, the Vexil UI and AI agents.
+  description: |
+    Design source: docs/design/05-admin-api.md. Conventions:
+    - Resources are addressed by project slug, environment slug, feature name, segment name.
+    - Every mutable object has `version`; GET returns `ETag: "<version>"`; writes to existing
+      objects require `If-Match` (428 if missing, 412 if stale).
+    - Writes to `protected` environments require `comment`.
+    - Errors are RFC 9457 problem+json.
+    - Each operation lists its required permission in `x-permission`.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://flags-admin.example.com/admin/api/v1
+security:
+  - bearerToken: []
+  - sessionCookie: []
+tags:
+  - name: auth
+  - name: me
+  - name: members
+  - name: projects
+  - name: environments
+  - name: features
+  - name: states
+  - name: changes
+  - name: segments
+  - name: overrides
+  - name: change-requests
+  - name: evaluate
+  - name: audit
+  - name: export-import
+  - name: reports
+  - name: tokens
+
+paths:
+  # ───────────────────────── auth ─────────────────────────
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      x-permission: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 1, maxLength: 1024 }
+      responses:
+        '200':
+          description: Signed in (sets vexil_session and vexil_csrf cookies) or second factor required.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /auth/login/totp:
+    post:
+      tags: [auth]
+      operationId: loginTotp
+      security: []
+      x-permission: challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge, code]
+              properties:
+                challenge: { type: string }
+                code: { type: string, description: 6-digit TOTP or a recovery code }
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /auth/oidc/{provider}/start:
+    get:
+      tags: [auth]
+      operationId: oidcStart
+      security: []
+      x-permission: public
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google, github] } }
+        - { name: next, in: query, schema: { type: string } }
+      responses:
+        '302': { description: Redirect to the identity provider (PKCE + state). }
+        '404': { $ref: '#/components/responses/Problem' }
+  /auth/oidc/{provider}/callback:
+    get:
+      tags: [auth]
+      operationId: oidcCallback
+      security: []
+      x-permission: public
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google, github] } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302': { description: Signed in (or TOTP challenge page); redirect to `next`. }
+        '403': { $ref: '#/components/responses/Problem' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      x-permission: session
+      responses:
+        '204': { description: Session revoked. }
+  /auth/logout-everywhere:
+    post:
+      tags: [auth]
+      operationId: logoutEverywhere
+      x-permission: session
+      responses:
+        '204': { description: All sessions of the caller revoked. }
+  /invites/{token}/accept:
+    post:
+      tags: [auth]
+      operationId: acceptInvite
+      security: []
+      x-permission: invite token
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+                password: { type: string, minLength: 12, maxLength: 1024 }
+                oidc_provider: { type: string, enum: [google, github] }
+      responses:
+        '200':
+          description: User created and signed in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── organisation ─────────────────────────
+  /org:
+    get:
+      tags: [members]
+      operationId: getOrg
+      x-permission: org.read
+      responses:
+        '200':
+          description: Organisation settings.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrgSettings' }
+    patch:
+      tags: [members]
+      operationId: updateOrg
+      x-permission: org.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrgSettings' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrgSettings' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+  /org/transfer-ownership:
+    post:
+      tags: [members]
+      operationId: transferOwnership
+      x-permission: org.transfer_ownership
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, demote_self_to]
+              properties:
+                user_id: { type: integer, format: int64 }
+                demote_self_to: { type: string, enum: [admin, member] }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200': { description: Ownership transferred. }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── me ─────────────────────────
+  /me:
+    get:
+      tags: [me]
+      operationId: getMe
+      x-permission: authenticated
+      responses:
+        '200':
+          description: Current principal.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+    patch:
+      tags: [me]
+      operationId: updateMe
+      x-permission: user
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+  /me/permissions:
+    get:
+      tags: [me]
+      operationId: getMyPermissions
+      x-permission: authenticated
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Effective permissions (for tokens, scope ∩ owner's rights).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EffectivePermissions' }
+  /me/password:
+    post:
+      tags: [me]
+      operationId: changePassword
+      x-permission: user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12, maxLength: 1024 }
+      responses:
+        '204': { description: Changed; other sessions revoked. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /me/totp:
+    post:
+      tags: [me]
+      operationId: enrollTotp
+      x-permission: user
+      responses:
+        '200':
+          description: Enrollment started; inactive until confirmed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  otpauth_uri: { type: string }
+                  recovery_codes: { type: array, items: { type: string }, minItems: 10, maxItems: 10 }
+    delete:
+      tags: [me]
+      operationId: disableTotp
+      x-permission: user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string }
+                password: { type: string }
+      responses:
+        '204': { description: Disabled. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /me/totp/confirm:
+    post:
+      tags: [me]
+      operationId: confirmTotp
+      x-permission: user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '204': { description: TOTP enabled. }
+        '422': { $ref: '#/components/responses/Problem' }
+  /me/sessions:
+    get:
+      tags: [me]
+      operationId: listMySessions
+      x-permission: user
+      responses:
+        '200':
+          description: Own sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Session' } }
+  /me/sessions/{session_id}:
+    delete:
+      tags: [me]
+      operationId: revokeMySession
+      x-permission: user
+      parameters:
+        - { name: session_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Revoked. }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── members ─────────────────────────
+  /members:
+    get:
+      tags: [members]
+      operationId: listMembers
+      x-permission: member.read (org.read returns id/name/email only)
+      parameters: [ { $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' } ]
+      responses:
+        '200':
+          description: Members.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Member' } }
+  /members/{user_id}:
+    parameters: [ { $ref: '#/components/parameters/UserId' } ]
+    get:
+      tags: [members]
+      operationId: getMember
+      x-permission: member.read
+      responses:
+        '200':
+          description: Member.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [members]
+      operationId: updateMember
+      x-permission: member.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                org_role: { $ref: '#/components/schemas/OrgRole' }
+                disabled: { type: boolean }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [members]
+      operationId: removeMember
+      x-permission: member.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: Removed; personal tokens revoked. }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /invites:
+    get:
+      tags: [members]
+      operationId: listInvites
+      x-permission: member.read
+      responses:
+        '200':
+          description: Pending invites.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Invite' } }
+    post:
+      tags: [members]
+      operationId: createInvite
+      x-permission: member.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteCreate' }
+      responses:
+        '201':
+          description: Invite created; `url` is shown once.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Invite'
+                  - type: object
+                    properties:
+                      url: { type: string, format: uri }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /invites/{invite_id}:
+    delete:
+      tags: [members]
+      operationId: deleteInvite
+      x-permission: member.manage
+      parameters:
+        - { name: invite_id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Revoked. }
+        '404': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/role-bindings:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [members]
+      operationId: listRoleBindings
+      x-permission: member.read
+      responses:
+        '200':
+          description: Project and environment bindings.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/RoleBinding' } }
+  /projects/{project}/role-bindings/{user_id}:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/UserId' } ]
+    put:
+      tags: [members]
+      operationId: setProjectRoleBinding
+      x-permission: member.manage
+      requestBody: { $ref: '#/components/requestBodies/RoleBindingSet' }
+      responses:
+        '200': { $ref: '#/components/responses/RoleBinding' }
+        '403': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [members]
+      operationId: deleteProjectRoleBinding
+      x-permission: member.manage
+      responses:
+        '204': { description: Removed. }
+  /projects/{project}/environments/{env}/role-bindings/{user_id}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Env' }
+      - { $ref: '#/components/parameters/UserId' }
+    put:
+      tags: [members]
+      operationId: setEnvironmentRoleBinding
+      x-permission: member.manage
+      requestBody: { $ref: '#/components/requestBodies/RoleBindingSet' }
+      responses:
+        '200': { $ref: '#/components/responses/RoleBinding' }
+        '403': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [members]
+      operationId: deleteEnvironmentRoleBinding
+      x-permission: member.manage
+      responses:
+        '204': { description: Removed. }
+
+  # ───────────────────────── projects ─────────────────────────
+  /projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      x-permission: org.read
+      responses:
+        '200':
+          description: Readable projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Project' } }
+    post:
+      tags: [projects]
+      operationId: createProject
+      x-permission: project.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, name]
+              properties:
+                slug: { $ref: '#/components/schemas/Slug' }
+                name: { type: string, maxLength: 100 }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '201':
+          description: Created.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [projects]
+      operationId: getProject
+      x-permission: project.read
+      responses:
+        '200':
+          description: Project with environments (no keys).
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      x-permission: project.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 100 }
+                description: { type: [string, 'null'], maxLength: 2000 }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      x-permission: project.manage
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { name: confirm, in: query, required: true, schema: { type: string } }
+        - { name: force, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '204': { description: Soft-deleted. }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── environments ─────────────────────────
+  /projects/{project}/environments:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [environments]
+      operationId: listEnvironments
+      x-permission: project.read
+      responses:
+        '200':
+          description: Environments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Environment' } }
+    post:
+      tags: [environments]
+      operationId: createEnvironment
+      x-permission: environment.manage (client_key requires project.create)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, name]
+              properties:
+                slug: { $ref: '#/components/schemas/Slug' }
+                name: { type: string, maxLength: 100 }
+                protected: { type: boolean, default: false }
+                approval_required: { type: boolean, default: false }
+                client_key: { type: string, maxLength: 100 }
+                trait_allowlist: { type: [array, 'null'], items: { type: string, maxLength: 64 } }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '201':
+          description: Created.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    get:
+      tags: [environments]
+      operationId: getEnvironment
+      x-permission: project.read
+      responses:
+        '200':
+          description: Environment.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [environments]
+      operationId: updateEnvironment
+      x-permission: environment.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 100 }
+                protected: { type: boolean }
+                approval_required: { type: boolean }
+                description: { type: string, maxLength: 4000 }
+                ui_group: { type: [string, 'null'], maxLength: 64 }
+                sort_order: { type: integer }
+                trait_allowlist: { type: [array, 'null'], items: { type: string, maxLength: 64 } }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [environments]
+      operationId: deleteEnvironment
+      x-permission: environment.manage
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { name: confirm, in: query, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Deleted. }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}/clone:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    post:
+      tags: [environments]
+      operationId: cloneEnvironment
+      x-permission: environment.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, name]
+              properties:
+                slug: { $ref: '#/components/schemas/Slug' }
+                name: { type: string, maxLength: 100 }
+                include:
+                  type: array
+                  items: { type: string, enum: [states, segment_overrides, identity_overrides] }
+                  default: [states, segment_overrides]
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '201':
+          description: New environment with a fresh client key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}/keys:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    get:
+      tags: [environments]
+      operationId: getEnvironmentKeys
+      x-permission: key.read_client (server_key metadata needs key.manage_server)
+      responses:
+        '200':
+          description: Keys (the read is audited as key.viewed).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentKeys' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}/keys/client/rotate:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    post:
+      tags: [environments]
+      operationId: rotateClientKey
+      x-permission: key.rotate_client
+      requestBody: { $ref: '#/components/requestBodies/KeyRotate' }
+      responses:
+        '200':
+          description: New client key; the previous one works until previous_client_key_expires_at.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentKeys' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}/keys/client/previous:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    delete:
+      tags: [environments]
+      operationId: expirePreviousClientKey
+      x-permission: key.rotate_client
+      description: Ends the client-key grace period now; the previous key stops working within 5 s.
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: Previous client key removed. }
+        '404': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/environments/{env}/keys/server/rotate:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    post:
+      tags: [environments]
+      operationId: rotateServerKey
+      x-permission: key.manage_server
+      description: The old server key stops working immediately. The new one is shown once and can never be revealed again (D12.8).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: New server key, shown once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server_key]
+                properties:
+                  server_key: { type: string, description: 'vx_s_… (shown once)' }
+                  prefix: { type: string }
+  /projects/{project}/environments/{env}/keys/server:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    delete:
+      tags: [environments]
+      operationId: deleteServerKey
+      x-permission: key.manage_server
+      responses:
+        '204': { description: Server key removed. }
+  /projects/{project}/environments/{env}/states:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    get:
+      tags: [states]
+      operationId: listEnvironmentStates
+      x-permission: project.read
+      parameters:
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: format, in: query, schema: { type: string, enum: [vexil, flagsmith], default: vexil } }
+        - { name: include, in: query, schema: { type: string, enum: [overrides] } }
+      responses:
+        '200':
+          description: >-
+            Every feature's state in the environment (archived ones with archived=all). With format=flagsmith the body is the
+            exact array the runtime serves on GET /api/v1/flags/.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - allOf:
+                      - $ref: '#/components/schemas/Page'
+                      - type: object
+                        properties:
+                          items: { type: array, items: { $ref: '#/components/schemas/FeatureState' } }
+                  - type: array
+                    items: { type: object }
+  /projects/{project}/environments/{env}/identities:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Env' } ]
+    get:
+      tags: [overrides]
+      operationId: listIdentitiesWithOverrides
+      x-permission: project.read
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Identities with at least one override.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            identifier: { type: string }
+                            overrides_count: { type: integer }
+                            next_expiry: { type: [string, 'null'], format: date-time }
+                            version: { type: integer, format: int64 }
+  /projects/{project}/environments/{env}/identities/{identifier}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Env' }
+      - { $ref: '#/components/parameters/Identifier' }
+    get:
+      tags: [overrides]
+      operationId: getIdentityOverrides
+      x-permission: project.read
+      responses:
+        '200':
+          description: All overrides of one identity in the environment.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  identifier: { type: string }
+                  version: { type: integer, format: int64 }
+                  overrides: { type: array, items: { $ref: '#/components/schemas/IdentityOverride' } }
+        '404': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [overrides]
+      operationId: deleteIdentity
+      x-permission: identity_override.write
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: All overrides of the identity removed. }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── features ─────────────────────────
+  /projects/{project}/features:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [features]
+      operationId: listFeatures
+      x-permission: project.read
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: owner, in: query, schema: { type: string, description: user id or "me" } }
+        - { name: value_kind, in: query, schema: { $ref: '#/components/schemas/ValueKind' } }
+        - { name: archived, in: query, schema: { type: string, enum: ['false', 'true', all], default: 'false' } }
+        - { name: unchanged_days, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: on_everywhere, in: query, schema: { type: boolean } }
+        - { name: include, in: query, schema: { type: string, enum: [states] } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Features.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Feature' } }
+    post:
+      tags: [features]
+      operationId: createFeature
+      x-permission: feature.create (+ state.toggle/state.edit_value for initial_states)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeatureCreate' }
+            example:
+              name: promo_video_url
+              description: Hero video on the landing page
+              owners: [12]
+              value_kind: string
+              value_schema: { type: string, format: uri }
+              initial_states: { dev: { enabled: true, value: 'https://cdn.example.com/a.mp4' } }
+              comment: landing refresh
+      responses:
+        '201':
+          description: Created, with a state row in every environment.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feature' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/features/{feature}:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Feature' } ]
+    get:
+      tags: [features]
+      operationId: getFeature
+      x-permission: project.read
+      responses:
+        '200':
+          description: Feature with states of readable environments.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Feature'
+                  - type: object
+                    properties:
+                      states: { type: array, items: { $ref: '#/components/schemas/FeatureState' } }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [features]
+      operationId: updateFeature
+      x-permission: feature.edit
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeatureUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feature' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [features]
+      operationId: deleteFeature
+      x-permission: feature.delete
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: 'Hard-deleted. Only features archived for at least archive_min_days (org setting, default 30); 409 otherwise.' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/features/{feature}/archive:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Feature' } ]
+    post:
+      tags: [features]
+      operationId: archiveFeature
+      x-permission: feature.archive
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody: { $ref: '#/components/requestBodies/CommentOnly' }
+      responses:
+        '200': { $ref: '#/components/responses/Feature' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/features/{feature}/unarchive:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Feature' } ]
+    post:
+      tags: [features]
+      operationId: unarchiveFeature
+      x-permission: feature.archive
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody: { $ref: '#/components/requestBodies/CommentOnly' }
+      responses:
+        '200': { $ref: '#/components/responses/Feature' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── states ─────────────────────────
+  /projects/{project}/features/{feature}/states:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Feature' } ]
+    get:
+      tags: [states]
+      operationId: listFeatureStates
+      x-permission: project.read
+      responses:
+        '200':
+          description: The feature's state in each readable environment.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/FeatureState' } }
+  /projects/{project}/features/{feature}/states/{env}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+    get:
+      tags: [states]
+      operationId: getFeatureState
+      x-permission: project.read
+      responses:
+        '200':
+          description: State with segment overrides.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/FeatureState'
+                  - type: object
+                    properties:
+                      segment_overrides: { type: array, items: { $ref: '#/components/schemas/SegmentOverride' } }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [states]
+      operationId: updateFeatureState
+      x-permission: state.toggle if `enabled` present; state.edit_value if `value` present
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                enabled: { type: boolean }
+                value: { $ref: '#/components/schemas/FlagValue' }
+                comment: { $ref: '#/components/schemas/Comment' }
+            example: { enabled: true, value: 50, comment: ramp B to 50% }
+      responses:
+        '200':
+          description: Updated (or unchanged no-op).
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Vexil-Audit-Group: { $ref: '#/components/headers/AuditGroup' }
+            Vexil-Revision: { $ref: '#/components/headers/Revision' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeatureState' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── segment overrides ─────────────────────────
+  /projects/{project}/features/{feature}/states/{env}/segment-overrides:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+    get:
+      tags: [overrides]
+      operationId: listSegmentOverrides
+      x-permission: project.read
+      responses:
+        '200':
+          description: Sorted by priority (lower wins).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SegmentOverride' } }
+  /projects/{project}/features/{feature}/states/{env}/segment-overrides/reorder:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+    post:
+      tags: [overrides]
+      operationId: reorderSegmentOverrides
+      x-permission: segment_override.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order, expected_state_version]
+              properties:
+                order: { type: array, items: { type: string } }
+                expected_state_version: { type: integer, format: int64 }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: New order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SegmentOverride' } }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/features/{feature}/states/{env}/segment-overrides/{segment}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+      - { $ref: '#/components/parameters/Segment' }
+    put:
+      tags: [overrides]
+      operationId: putSegmentOverride
+      x-permission: segment_override.write
+      parameters: [ { $ref: '#/components/parameters/IfMatchOptional' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                value: { $ref: '#/components/schemas/FlagValue' }
+                priority: { type: integer, minimum: 0 }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200': { $ref: '#/components/responses/SegmentOverride' }
+        '201': { $ref: '#/components/responses/SegmentOverride' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [overrides]
+      operationId: deleteSegmentOverride
+      x-permission: segment_override.write
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: Deleted. }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── identity overrides ─────────────────────────
+  /projects/{project}/features/{feature}/states/{env}/identity-overrides:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+    get:
+      tags: [overrides]
+      operationId: listIdentityOverrides
+      x-permission: project.read
+      parameters: [ { $ref: '#/components/parameters/Cursor' }, { $ref: '#/components/parameters/Limit' } ]
+      responses:
+        '200':
+          description: Identity overrides of the feature in the environment.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/IdentityOverride' } }
+  /projects/{project}/features/{feature}/states/{env}/identity-overrides/{identifier}:
+    parameters:
+      - { $ref: '#/components/parameters/Project' }
+      - { $ref: '#/components/parameters/Feature' }
+      - { $ref: '#/components/parameters/Env' }
+      - { $ref: '#/components/parameters/Identifier' }
+    put:
+      tags: [overrides]
+      operationId: putIdentityOverride
+      x-permission: identity_override.write
+      parameters: [ { $ref: '#/components/parameters/IfMatchOptional' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                value: { $ref: '#/components/schemas/FlagValue' }
+                comment: { type: [string, 'null'], maxLength: 1000 }
+                expires_at: { type: [string, 'null'], format: date-time }
+            example: { enabled: true, value: 100, comment: 'QA: force group B', expires_at: '2026-12-07T00:00:00Z' }
+      responses:
+        '200': { $ref: '#/components/responses/IdentityOverride' }
+        '201': { $ref: '#/components/responses/IdentityOverride' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [overrides]
+      operationId: deleteIdentityOverride
+      x-permission: identity_override.write
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: Deleted. }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── changes ─────────────────────────
+  /changes:
+    post:
+      tags: [changes]
+      operationId: applyChanges
+      x-permission: per op, as if sent individually
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeSet' }
+            example:
+              comment: launch credit exchange on site and admin
+              ops:
+                - { op: set_state, project: site, feature: wallet_credit_exchange, environment: prod, enabled: true, expected_version: 3 }
+                - { op: set_state, project: admin, feature: wallet_credit_exchange, environment: production, enabled: true, expected_version: 5 }
+      responses:
+        '200':
+          description: All ops applied (or validated, for dry_run).
+          headers:
+            Vexil-Audit-Group: { $ref: '#/components/headers/AuditGroup' }
+            Vexil-Revision: { $ref: '#/components/headers/Revision' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeSetResult' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── matrix ─────────────────────────
+  /projects/{project}/matrix:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [reports]
+      operationId: getMatrix
+      x-permission: report.read
+      parameters:
+        - { name: environments, in: query, style: form, explode: false, schema: { type: array, items: { type: string } } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: owner, in: query, schema: { type: string } }
+        - { name: value_kind, in: query, schema: { $ref: '#/components/schemas/ValueKind' } }
+        - { name: archived, in: query, schema: { type: string, enum: ['false', 'true', all], default: 'false' } }
+        - { name: unchanged_days, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: on_everywhere, in: query, schema: { type: boolean } }
+        - { name: include, in: query, schema: { type: string, enum: [overrides_count] } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Feature × environment grid.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Matrix' }
+        '304': { description: Not modified. }
+
+  # ───────────────────────── segments ─────────────────────────
+  /projects/{project}/segments:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [segments]
+      operationId: listSegments
+      x-permission: project.read
+      responses:
+        '200':
+          description: Segments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Segment' } }
+    post:
+      tags: [segments]
+      operationId: createSegment
+      x-permission: segment.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentCreate' }
+      responses:
+        '201':
+          description: Created.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Segment' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/segments/{segment}:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Segment' } ]
+    get:
+      tags: [segments]
+      operationId: getSegment
+      x-permission: project.read
+      responses:
+        '200':
+          description: Segment with usage.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Segment' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [segments]
+      operationId: updateSegment
+      x-permission: segment.write
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                description: { type: [string, 'null'], maxLength: 2000 }
+                rules: { $ref: '#/components/schemas/Rule' }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Segment' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [segments]
+      operationId: deleteSegment
+      x-permission: segment.write (+ segment_override.write per env with cascade)
+      parameters:
+        - { $ref: '#/components/parameters/IfMatch' }
+        - { name: cascade, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '204': { description: Deleted. }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/segments/{segment}/test:
+    parameters: [ { $ref: '#/components/parameters/Project' }, { $ref: '#/components/parameters/Segment' } ]
+    post:
+      tags: [segments]
+      operationId: testSegment
+      x-permission: project.read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentTestInput' }
+      responses:
+        '200':
+          description: Match result with trace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SegmentTestResult' }
+  /projects/{project}/segment-test:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    post:
+      tags: [segments]
+      operationId: testDraftSegment
+      x-permission: project.read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SegmentTestInput'
+                - type: object
+                  required: [rules]
+                  properties:
+                    rules: { $ref: '#/components/schemas/Rule' }
+      responses:
+        '200':
+          description: Match result with trace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SegmentTestResult' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── change requests ─────────────────────────
+  /change-requests:
+    get:
+      tags: [change-requests]
+      operationId: listChangeRequests
+      x-permission: project.read of touched environments
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ChangeRequestStatus' } }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: environment, in: query, schema: { type: string } }
+        - { name: author, in: query, schema: { type: integer, format: int64 } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Change requests.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ChangeRequest' } }
+    post:
+      tags: [change-requests]
+      operationId: createChangeRequest
+      x-permission: change_request.create in every touched environment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, comment, ops]
+              properties:
+                title: { type: string, maxLength: 200 }
+                comment: { $ref: '#/components/schemas/Comment' }
+                ops: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/ChangeOp' } }
+      responses:
+        '201': { $ref: '#/components/responses/ChangeRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /change-requests/{cr_id}:
+    parameters: [ { $ref: '#/components/parameters/ChangeRequestId' } ]
+    get:
+      tags: [change-requests]
+      operationId: getChangeRequest
+      x-permission: project.read of touched environments
+      responses:
+        '200': { $ref: '#/components/responses/ChangeRequest' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [change-requests]
+      operationId: updateChangeRequest
+      x-permission: author, while open
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 200 }
+                comment: { $ref: '#/components/schemas/Comment' }
+                ops: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/ChangeOp' } }
+      responses:
+        '200': { $ref: '#/components/responses/ChangeRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [change-requests]
+      operationId: withdrawChangeRequest
+      x-permission: author
+      responses:
+        '204': { description: Withdrawn. }
+  /change-requests/{cr_id}/approve:
+    parameters: [ { $ref: '#/components/parameters/ChangeRequestId' } ]
+    post:
+      tags: [change-requests]
+      operationId: approveChangeRequest
+      x-permission: change_request.approve in every touched environment; not the author
+      requestBody: { $ref: '#/components/requestBodies/CommentOnly' }
+      responses:
+        '200': { $ref: '#/components/responses/ChangeRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /change-requests/{cr_id}/reject:
+    parameters: [ { $ref: '#/components/parameters/ChangeRequestId' } ]
+    post:
+      tags: [change-requests]
+      operationId: rejectChangeRequest
+      x-permission: change_request.approve
+      requestBody: { $ref: '#/components/requestBodies/CommentRequired' }
+      responses:
+        '200': { $ref: '#/components/responses/ChangeRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /change-requests/{cr_id}/apply:
+    parameters: [ { $ref: '#/components/parameters/ChangeRequestId' } ]
+    post:
+      tags: [change-requests]
+      operationId: applyChangeRequest
+      x-permission: author or an approver, after approval
+      responses:
+        '200':
+          description: Applied.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeSetResult' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── evaluate ─────────────────────────
+  /evaluate:
+    post:
+      tags: [evaluate]
+      operationId: evaluate
+      x-permission: evaluate.run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvaluateInput' }
+            example:
+              project: site
+              environment: prod
+              identifier: 'user:42'
+              traits: { brand: a }
+              explain: true
+      responses:
+        '200':
+          description: Evaluated flags with reasons. Nothing is written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvaluateResult' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── audit ─────────────────────────
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      x-permission: audit.read (org-level events need member.read)
+      parameters:
+        - { name: actor, in: query, schema: { type: string, description: 'user id, "token:<id>", "system" or "import"' } }
+        - { name: actor_kind, in: query, schema: { type: string, enum: [user, token, system, import] } }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: environment, in: query, schema: { type: string } }
+        - { name: feature, in: query, schema: { type: string } }
+        - { name: segment, in: query, schema: { type: string } }
+        - { name: identifier, in: query, schema: { type: string } }
+        - { name: action, in: query, style: form, explode: true, schema: { type: array, items: { type: string } }, description: 'Repeatable; prefix match, e.g. "feature_state."' }
+        - { name: group_id, in: query, schema: { type: string, pattern: '^[0-9]+$' } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Events, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+  /audit/{audit_id}:
+    parameters: [ { $ref: '#/components/parameters/AuditId' } ]
+    get:
+      tags: [audit]
+      operationId: getAuditEvent
+      x-permission: audit.read
+      responses:
+        '200':
+          description: Event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEvent' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /audit/{audit_id}/revert:
+    parameters: [ { $ref: '#/components/parameters/AuditId' } ]
+    post:
+      tags: [audit]
+      operationId: revertAuditEvent
+      x-permission: the original action's permission in its scope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { $ref: '#/components/schemas/Comment' }
+                expected_version: { type: integer, format: int64, description: Revert even if the object changed since, after review. }
+      responses:
+        '200':
+          description: Reverted; a new audit event with revert_of is written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEvent' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /audit/groups/{group_id}/revert:
+    parameters:
+      - { name: group_id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [audit]
+      operationId: revertAuditGroup
+      x-permission: the permissions of every action in the group, in their scopes
+      description: Reverts every event of one change (e.g. a /changes batch) in one transaction, all-or-nothing. Used by the UI undo toast.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { $ref: '#/components/schemas/Comment' }
+                force: { type: boolean, default: false, description: Revert even if some objects changed since. }
+      responses:
+        '200':
+          description: Reverted; new audit events with revert_of are written under a new group id.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  group_id: { type: string }
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── export / import ─────────────────────────
+  /projects/{project}/export:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [export-import]
+      operationId: exportProject
+      x-permission: export.read (+ key.read_client per env with include_keys)
+      parameters:
+        - { name: include_keys, in: query, schema: { type: boolean, default: false } }
+        - { name: include, in: query, schema: { type: string, enum: [identity_overrides, none], default: identity_overrides } }
+      responses:
+        '200':
+          description: Export document.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectExport' }
+  /project-imports:
+    post:
+      tags: [export-import]
+      operationId: importNewProject
+      x-permission: project.create
+      parameters:
+        - { name: dry_run, in: query, schema: { type: boolean, default: false } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectExport' }
+      responses:
+        '201':
+          description: Project created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportReport' }
+        '200':
+          description: Dry-run report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportReport' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /projects/{project}/import:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    post:
+      tags: [export-import]
+      operationId: importIntoProject
+      x-permission: project.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, document]
+              properties:
+                mode: { type: string, enum: [merge, replace] }
+                dry_run: { type: boolean, default: false }
+                comment: { $ref: '#/components/schemas/Comment' }
+                document: { $ref: '#/components/schemas/ProjectExport' }
+      responses:
+        '200':
+          description: Import report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportReport' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /imports/flagsmith:
+    post:
+      tags: [export-import]
+      operationId: startFlagsmithImport
+      x-permission: project.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              properties:
+                source:
+                  oneOf:
+                    - type: object
+                      required: [kind, url, admin_token]
+                      properties:
+                        kind: { const: api }
+                        url: { type: string, format: uri }
+                        admin_token: { type: string, writeOnly: true }
+                    - type: object
+                      required: [kind, upload_id]
+                      properties:
+                        kind: { const: upload }
+                        upload_id: { type: string }
+      responses:
+        '202':
+          description: Analysis started (no writes).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FlagsmithImport' }
+  /imports/{import_id}:
+    parameters: [ { name: import_id, in: path, required: true, schema: { type: string } } ]
+    get:
+      tags: [export-import]
+      operationId: getFlagsmithImport
+      x-permission: project.create
+      responses:
+        '200':
+          description: Status and plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FlagsmithImport' }
+  /imports/{import_id}/apply:
+    parameters: [ { name: import_id, in: path, required: true, schema: { type: string } } ]
+    post:
+      tags: [export-import]
+      operationId: applyFlagsmithImport
+      x-permission: project.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                decisions:
+                  type: object
+                  description: Keyed by "<project>/<feature name>" for names that fail the regex.
+                  additionalProperties:
+                    oneOf:
+                      - type: object
+                        required: [action, to]
+                        properties:
+                          action: { const: rename }
+                          to: { $ref: '#/components/schemas/FeatureRef' }
+                      - type: object
+                        required: [action]
+                        properties:
+                          action: { const: skip }
+                invite_users: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Applied in one transaction.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportReport' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  # ───────────────────────── reports ─────────────────────────
+  /projects/{project}/reports/stale:
+    parameters: [ { $ref: '#/components/parameters/Project' } ]
+    get:
+      tags: [reports]
+      operationId: getStaleReport
+      x-permission: report.read
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, default: 30 } }
+        - { name: environments, in: query, style: form, explode: false, schema: { type: array, items: { type: string } } }
+        - { name: include_archived, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Removal candidates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaleReport' }
+
+  # ───────────────────────── tokens ─────────────────────────
+  /tokens:
+    get:
+      tags: [tokens]
+      operationId: listTokens
+      x-permission: token.manage_own (kind=service needs token.manage_service; all=true needs token.manage_all)
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [personal, service] } }
+        - { name: all, in: query, schema: { type: boolean, default: false } }
+        - { name: include_revoked, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Tokens (never the secret).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Token' } }
+    post:
+      tags: [tokens]
+      operationId: createToken
+      x-permission: token.manage_own (personal, owner = caller) / token.manage_service (service, owner = a service account)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenCreate' }
+      responses:
+        '201':
+          description: Created; `token` is shown once.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Token'
+                  - type: object
+                    required: [token]
+                    properties:
+                      token: { type: string, description: 'vx_t_… (shown once)' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /tokens/{token_id}:
+    parameters: [ { $ref: '#/components/parameters/TokenId' } ]
+    get:
+      tags: [tokens]
+      operationId: getToken
+      x-permission: owner, token.manage_service (service) or token.manage_all
+      responses:
+        '200':
+          description: Token metadata.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Token' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [tokens]
+      operationId: updateToken
+      x-permission: owner, token.manage_service (service) or token.manage_all
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Token' }
+    delete:
+      tags: [tokens]
+      operationId: revokeToken
+      x-permission: owner, token.manage_service (service) or token.manage_all
+      responses:
+        '204': { description: Revoked; effective on all replicas within 5 s. }
+
+  /service-accounts:
+    get:
+      tags: [members]
+      operationId: listServiceAccounts
+      x-permission: member.read
+      responses:
+        '200':
+          description: Service accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ServiceAccount' } }
+    post:
+      tags: [members]
+      operationId: createServiceAccount
+      x-permission: member.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, org_role]
+              properties:
+                name: { type: string, maxLength: 200 }
+                description: { type: [string, 'null'], maxLength: 500 }
+                org_role: { type: string, enum: [member, viewer] }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '201':
+          description: Created; grant roles with the role-binding endpoints.
+          headers: { ETag: { $ref: '#/components/headers/ETag' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceAccount' }
+  /service-accounts/{user_id}:
+    parameters: [ { $ref: '#/components/parameters/UserId' } ]
+    patch:
+      tags: [members]
+      operationId: updateServiceAccount
+      x-permission: member.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 200 }
+                description: { type: [string, 'null'], maxLength: 500 }
+                org_role: { type: string, enum: [member, viewer] }
+                disabled: { type: boolean }
+                comment: { $ref: '#/components/schemas/Comment' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceAccount' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [members]
+      operationId: deleteServiceAccount
+      x-permission: member.manage
+      parameters: [ { $ref: '#/components/parameters/IfMatch' } ]
+      responses:
+        '204': { description: Deleted; its tokens are revoked. }
+        '412': { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: 'vx_t_…'
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: vexil_session
+      description: Unsafe methods also need header X-Vexil-CSRF equal to the vexil_csrf cookie.
+
+  headers:
+    ETag:
+      description: Quoted object version, e.g. "7".
+      schema: { type: string }
+    AuditGroup:
+      description: Postgres transaction id (audit_event.xact_id) shared by all audit events written by this request.
+      schema: { type: string, pattern: '^[0-9]+$' }
+    Revision:
+      description: Affected environments and their new revisions, e.g. "site/prod=812,admin/production=133".
+      schema: { type: string }
+
+  parameters:
+    Project: { name: project, in: path, required: true, schema: { $ref: '#/components/schemas/Slug' } }
+    Env: { name: env, in: path, required: true, schema: { $ref: '#/components/schemas/Slug' } }
+    Feature: { name: feature, in: path, required: true, schema: { $ref: '#/components/schemas/FeatureRef' } }
+    Segment: { name: segment, in: path, required: true, schema: { $ref: '#/components/schemas/SegmentName' } }
+    Identifier:
+      name: identifier
+      in: path
+      required: true
+      description: Percent-encoded identity identifier, e.g. user%3A42.
+      schema: { type: string, maxLength: 200 }
+    UserId: { name: user_id, in: path, required: true, schema: { type: integer, format: int64 } }
+    TokenId: { name: token_id, in: path, required: true, schema: { type: integer, format: int64 } }
+    AuditId: { name: audit_id, in: path, required: true, schema: { type: integer, format: int64 } }
+    ChangeRequestId: { name: cr_id, in: path, required: true, schema: { type: integer, format: int64 } }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Quoted current version. 428 if missing, 412 if stale. "*" is rejected.
+      schema: { type: string, example: '"7"' }
+    IfMatchOptional:
+      name: If-Match
+      in: header
+      required: false
+      description: Required when the object already exists (update); omit (or send If-None-Match "*") to create.
+      schema: { type: string }
+    Cursor: { name: cursor, in: query, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+
+  requestBodies:
+    CommentOnly:
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              comment: { $ref: '#/components/schemas/Comment' }
+    CommentRequired:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [comment]
+            properties:
+              comment: { $ref: '#/components/schemas/Comment' }
+    RoleBindingSet:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [role]
+            properties:
+              role: { $ref: '#/components/schemas/ScopedRole' }
+              comment: { $ref: '#/components/schemas/Comment' }
+    KeyRotate:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [comment]
+            properties:
+              grace_hours: { type: integer, minimum: 0, maximum: 720, default: 168 }
+              force: { type: boolean, default: false, description: Replace an existing previous key that has not expired yet (409 otherwise). }
+              comment: { $ref: '#/components/schemas/Comment' }
+
+  responses:
+    Problem:
+      description: RFC 9457 problem.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Feature:
+      description: Feature.
+      headers: { ETag: { $ref: '#/components/headers/ETag' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Feature' }
+    RoleBinding:
+      description: Role binding.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleBinding' }
+    SegmentOverride:
+      description: Segment override.
+      headers: { ETag: { $ref: '#/components/headers/ETag' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SegmentOverride' }
+    IdentityOverride:
+      description: Identity override.
+      headers: { ETag: { $ref: '#/components/headers/ETag' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IdentityOverride' }
+    ChangeRequest:
+      description: Change request.
+      headers: { ETag: { $ref: '#/components/headers/ETag' } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ChangeRequest' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri, example: 'https://vexil.dev/problems/version-mismatch' }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        request_id: { type: string }
+        permission: { type: string, description: 'For 403: the missing permission.' }
+        op_index: { type: integer, description: 'For /changes: the failing op.' }
+        current: { description: 'For 412: the current object.' }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              path: { type: string }
+              message: { type: string }
+
+    Page:
+      type: object
+      required: [next_cursor]
+      properties:
+        next_cursor: { type: [string, 'null'] }
+
+    Slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+    FeatureName: { type: string, pattern: '^[a-z][a-z0-9_]{1,99}$', description: Name for a new feature (or a rename of a legacy_name feature). }
+    FeatureRef: { type: string, minLength: 1, maxLength: 200, description: 'An existing feature name. Matches FeatureName unless the feature has legacy_name = true (an imported name kept verbatim, D12.4).' }
+    SegmentName: { type: string, pattern: '^[a-z0-9][a-z0-9_.-]{0,99}$' }
+    Comment: { type: [string, 'null'], maxLength: 1000 }
+    Version: { type: integer, format: int64, minimum: 1 }
+    ValueKind: { type: string, enum: [boolean_only, bool, int, percent, string, json] }
+    FlagValue:
+      description: Typed by the feature's value_kind (boolean_only null, bool boolean, int integer, percent 0..100 integer, string string, json any JSON).
+      type: [string, integer, number, boolean, object, array, 'null']
+    OrgRole: { type: string, enum: [owner, admin, member, viewer] }
+    OrgSettings:
+      type: object
+      properties:
+        name: { type: string, maxLength: 200 }
+        allow_password_login: { type: boolean }
+        require_2fa: { type: boolean }
+        oidc_allowed_domains: { type: array, items: { type: string } }
+        session_idle_ttl_seconds: { type: integer, default: 7200 }
+        session_absolute_ttl_seconds: { type: integer, default: 43200 }
+        lockout_threshold: { type: integer, minimum: 3, maximum: 100, default: 5 }
+        lockout_duration_seconds: { type: integer, default: 900 }
+        invite_default_ttl_seconds: { type: integer, default: 259200 }
+        audit_retention_days: { type: [integer, 'null'], description: null = keep forever }
+        archive_min_days: { type: integer, minimum: 0, maximum: 3650, default: 30, description: 'Minimum time a feature stays archived before it can be deleted (D12.5).' }
+        version: { $ref: '#/components/schemas/Version', readOnly: true }
+    ScopedRole: { type: string, enum: [admin, editor, toggler, viewer] }
+
+    UserRef:
+      type: object
+      required: [id, email, name]
+      properties:
+        id: { type: integer, format: int64 }
+        email: { type: [string, 'null'], format: email }
+        name: { type: string }
+    Actor:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [user, token, system, import] }
+        id: { type: [integer, 'null'], format: int64 }
+        name: { type: string }
+        owner: { $ref: '#/components/schemas/UserRef' }
+
+    LoginResult:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, totp_required] }
+        challenge: { type: string }
+        me: { $ref: '#/components/schemas/Me' }
+    Me:
+      type: object
+      required: [kind, org_role]
+      properties:
+        kind: { type: string, enum: [user, token] }
+        user: { $ref: '#/components/schemas/UserRef' }
+        token: { $ref: '#/components/schemas/Token' }
+        org_role: { $ref: '#/components/schemas/OrgRole' }
+        totp_enabled: { type: boolean }
+        session_expires_at: { type: [string, 'null'], format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    EffectivePermissions:
+      type: object
+      properties:
+        org_role: { $ref: '#/components/schemas/OrgRole' }
+        org: { type: array, items: { type: string } }
+        projects:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              role: { $ref: '#/components/schemas/ScopedRole', description: Effective project role after resolution (capped by a token's max_role). }
+              project: { type: array, items: { type: string } }
+              environments:
+                type: object
+                additionalProperties:
+                  type: object
+                  properties:
+                    role: { $ref: '#/components/schemas/ScopedRole' }
+                    permissions: { type: array, items: { type: string } }
+    Session:
+      type: object
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        ip: { type: string }
+        user_agent: { type: string }
+        current: { type: boolean }
+
+    Member:
+      type: object
+      required: [id, kind, name, org_role]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [human, service] }
+        email: { type: [string, 'null'], format: email }
+        name: { type: string }
+        org_role: { $ref: '#/components/schemas/OrgRole' }
+        disabled: { type: boolean }
+        totp_enabled: { type: boolean }
+        auth_methods: { type: array, items: { type: string, enum: [password, google, github] } }
+        last_login_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    InviteCreate:
+      type: object
+      required: [org_role]
+      properties:
+        email: { type: [string, 'null'], format: email, description: Omitted = anyone with the link (single use). }
+        org_role: { type: string, enum: [admin, member, viewer], description: Never owner. }
+        grants:
+          type: array
+          items:
+            type: object
+            required: [project, role]
+            properties:
+              project: { $ref: '#/components/schemas/Slug' }
+              environment: { $ref: '#/components/schemas/Slug' }
+              role: { $ref: '#/components/schemas/ScopedRole' }
+        ttl_hours: { type: integer, minimum: 1, maximum: 168, default: 72 }
+    Invite:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        email: { type: string, format: email }
+        org_role: { $ref: '#/components/schemas/OrgRole' }
+        grants: { type: array, items: { type: object } }
+        created_by: { $ref: '#/components/schemas/UserRef' }
+        expires_at: { type: string, format: date-time }
+    RoleBinding:
+      type: object
+      required: [user, project, role]
+      properties:
+        user: { $ref: '#/components/schemas/UserRef' }
+        project: { $ref: '#/components/schemas/Slug' }
+        environment: { type: [string, 'null'] }
+        role: { $ref: '#/components/schemas/ScopedRole' }
+        version: { $ref: '#/components/schemas/Version' }
+
+    Project:
+      type: object
+      required: [id, slug, name, version]
+      properties:
+        id: { type: integer, format: int64 }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        environments: { type: array, items: { $ref: '#/components/schemas/Environment' } }
+        created_at: { type: string, format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    Environment:
+      type: object
+      required: [id, project, slug, name, protected, revision, version]
+      properties:
+        id: { type: integer, format: int64 }
+        project: { $ref: '#/components/schemas/Slug' }
+        slug: { $ref: '#/components/schemas/Slug' }
+        name: { type: string }
+        protected: { type: boolean }
+        approval_required: { type: boolean }
+        description: { type: string }
+        ui_group: { type: [string, 'null'] }
+        sort_order: { type: integer }
+        trait_allowlist: { type: [array, 'null'], items: { type: string } }
+        revision: { type: integer, format: int64, description: Snapshot revision served by the runtime. }
+        created_at: { type: string, format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    EnvironmentKeys:
+      type: object
+      properties:
+        client_key: { type: string }
+        previous_client_key: { type: [string, 'null'] }
+        previous_client_key_expires_at: { type: [string, 'null'], format: date-time }
+        server_key:
+          type: [object, 'null']
+          description: Metadata only (needs key.manage_server); the secret is never returned after creation.
+          properties:
+            prefix: { type: string }
+            created_at: { type: string, format: date-time }
+
+    Feature:
+      type: object
+      required: [id, project, name, value_kind, archived, version]
+      properties:
+        id: { type: integer, format: int64, description: Preserved from Flagsmith on import; exposed as feature.id by the runtime. }
+        project: { $ref: '#/components/schemas/Slug' }
+        name: { $ref: '#/components/schemas/FeatureRef' }
+        description: { type: [string, 'null'], maxLength: 2000 }
+        owners: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+        value_kind: { $ref: '#/components/schemas/ValueKind' }
+        value_schema: { type: [object, 'null'], description: JSON Schema (2020-12) for the value. }
+        legacy_name: { type: boolean, description: 'Imported name kept verbatim (fails FeatureName). Set only by the importer; a rename clears it (D12.4).' }
+        archived: { type: boolean, description: 'Archived features are still served to SDKs unchanged (D12.5).' }
+        archived_at: { type: [string, 'null'], format: date-time }
+        deletable_after: { type: [string, 'null'], format: date-time, description: 'archived_at + organisation archive_min_days; DELETE before this answers 409.' }
+        created_at: { type: string, format: date-time }
+        created_by: { $ref: '#/components/schemas/Actor' }
+        updated_at: { type: string, format: date-time }
+        last_changed_at: { type: [string, 'null'], format: date-time, description: Latest change to any state or override. }
+        version: { $ref: '#/components/schemas/Version' }
+    FeatureCreate:
+      type: object
+      required: [name, value_kind]
+      properties:
+        name: { $ref: '#/components/schemas/FeatureName' }
+        description: { type: [string, 'null'], maxLength: 2000 }
+        owners: { type: array, items: { type: integer, format: int64 } }
+        value_kind: { $ref: '#/components/schemas/ValueKind' }
+        value_schema: { type: [object, 'null'] }
+        initial_states:
+          type: object
+          description: Keyed by environment slug.
+          additionalProperties:
+            type: object
+            properties:
+              enabled: { type: boolean }
+              value: { $ref: '#/components/schemas/FlagValue' }
+        comment: { $ref: '#/components/schemas/Comment' }
+    FeatureUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name: { $ref: '#/components/schemas/FeatureName', description: 'Only for legacy_name features (422 otherwise); clears legacy_name.' }
+        description: { type: [string, 'null'], maxLength: 2000 }
+        owners: { type: array, items: { type: integer, format: int64 } }
+        value_kind: { $ref: '#/components/schemas/ValueKind' }
+        value_schema: { type: [object, 'null'] }
+        comment: { $ref: '#/components/schemas/Comment' }
+    FeatureState:
+      type: object
+      required: [project, feature, environment, enabled, value, version]
+      properties:
+        project: { $ref: '#/components/schemas/Slug' }
+        feature: { $ref: '#/components/schemas/FeatureRef' }
+        environment: { $ref: '#/components/schemas/Slug' }
+        enabled: { type: boolean }
+        value: { $ref: '#/components/schemas/FlagValue' }
+        segment_overrides_count: { type: integer }
+        identity_overrides_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+        updated_by: { $ref: '#/components/schemas/Actor' }
+        version: { $ref: '#/components/schemas/Version' }
+
+    Condition:
+      type: object
+      required: [operator]
+      properties:
+        trait: { type: string, maxLength: 64, description: Ignored for PERCENTAGE_SPLIT. }
+        operator:
+          type: string
+          enum: [EQUAL, NOT_EQUAL, IN, NOT_IN, CONTAINS, REGEX, GT, GTE, LT, LTE, IS_SET, IS_NOT_SET, PERCENTAGE_SPLIT]
+        value: { type: [string, 'null'], maxLength: 1024 }
+        values: { type: array, items: { type: string }, maxItems: 500, description: For IN / NOT_IN. }
+        compare_as: { type: string, enum: [string, number, semver], default: string, description: For GT/GTE/LT/LTE. }
+    Rule:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [ALL, ANY, NONE] }
+        conditions: { type: array, items: { $ref: '#/components/schemas/Condition' } }
+        rules: { type: array, items: { $ref: '#/components/schemas/Rule' } }
+    Segment:
+      type: object
+      required: [id, project, name, rules, version]
+      properties:
+        id: { type: integer, format: int64 }
+        project: { $ref: '#/components/schemas/Slug' }
+        name: { $ref: '#/components/schemas/SegmentName' }
+        description: { type: [string, 'null'] }
+        rules: { $ref: '#/components/schemas/Rule' }
+        used_by:
+          type: array
+          items:
+            type: object
+            properties:
+              feature: { $ref: '#/components/schemas/FeatureRef' }
+              environment: { $ref: '#/components/schemas/Slug' }
+              priority: { type: integer }
+        updated_at: { type: string, format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    SegmentCreate:
+      type: object
+      required: [name, rules]
+      properties:
+        name: { $ref: '#/components/schemas/SegmentName' }
+        description: { type: [string, 'null'], maxLength: 2000 }
+        rules: { $ref: '#/components/schemas/Rule' }
+        comment: { $ref: '#/components/schemas/Comment' }
+    SegmentTestInput:
+      type: object
+      required: [traits]
+      properties:
+        identifier: { type: string, maxLength: 200 }
+        traits: { $ref: '#/components/schemas/Traits' }
+    SegmentTestResult:
+      type: object
+      required: [matches]
+      properties:
+        matches: { type: boolean }
+        trace: { $ref: '#/components/schemas/RuleTrace' }
+    RuleTrace:
+      type: object
+      properties:
+        type: { type: string, enum: [ALL, ANY, NONE] }
+        result: { type: boolean }
+        conditions:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/Condition'
+              - type: object
+                properties:
+                  actual: { type: [string, number, boolean, 'null'] }
+                  result: { type: boolean }
+        children: { type: array, items: { $ref: '#/components/schemas/RuleTrace' } }
+    Traits:
+      type: object
+      maxProperties: 20
+      propertyNames: { maxLength: 64 }
+      additionalProperties: { type: [string, number, boolean, 'null'] }
+
+    SegmentOverride:
+      type: object
+      required: [segment, enabled, priority, version]
+      properties:
+        segment: { $ref: '#/components/schemas/SegmentName' }
+        enabled: { type: boolean }
+        value: { $ref: '#/components/schemas/FlagValue' }
+        priority: { type: integer, minimum: 0, description: Lower wins. }
+        updated_at: { type: string, format: date-time }
+        updated_by: { $ref: '#/components/schemas/Actor' }
+        version: { $ref: '#/components/schemas/Version' }
+    IdentityOverride:
+      type: object
+      required: [identifier, feature, environment, enabled, version]
+      properties:
+        identifier: { type: string, maxLength: 200 }
+        feature: { $ref: '#/components/schemas/FeatureRef' }
+        environment: { $ref: '#/components/schemas/Slug' }
+        enabled: { type: boolean }
+        value: { $ref: '#/components/schemas/FlagValue' }
+        comment: { type: [string, 'null'] }
+        expires_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+        updated_by: { $ref: '#/components/schemas/Actor' }
+        version: { $ref: '#/components/schemas/Version' }
+
+    ChangeOp:
+      oneOf:
+        - type: object
+          required: [op, project, name, value_kind]
+          properties:
+            op: { const: create_feature }
+            project: { $ref: '#/components/schemas/Slug' }
+            name: { $ref: '#/components/schemas/FeatureName' }
+            description: { type: [string, 'null'], maxLength: 2000 }
+            owners: { type: array, items: { type: integer, format: int64 } }
+            value_kind: { $ref: '#/components/schemas/ValueKind' }
+            value_schema: { type: [object, 'null'] }
+            initial_states:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  value: { $ref: '#/components/schemas/FlagValue' }
+        - type: object
+          required: [op, project, feature, environment, expected_version]
+          properties:
+            op: { const: set_state }
+            project: { $ref: '#/components/schemas/Slug' }
+            feature: { $ref: '#/components/schemas/FeatureRef' }
+            environment: { $ref: '#/components/schemas/Slug' }
+            enabled: { type: boolean }
+            value: { $ref: '#/components/schemas/FlagValue' }
+            expected_version: { $ref: '#/components/schemas/Version' }
+        - type: object
+          required: [op, project, feature, environment, segment, enabled]
+          properties:
+            op: { const: set_segment_override }
+            project: { $ref: '#/components/schemas/Slug' }
+            feature: { $ref: '#/components/schemas/FeatureRef' }
+            environment: { $ref: '#/components/schemas/Slug' }
+            segment: { $ref: '#/components/schemas/SegmentName' }
+            enabled: { type: boolean }
+            value: { $ref: '#/components/schemas/FlagValue' }
+            priority: { type: integer, minimum: 0 }
+            expected_version: { $ref: '#/components/schemas/Version' }
+        - type: object
+          required: [op, project, feature, environment, segment, expected_version]
+          properties:
+            op: { const: delete_segment_override }
+            project: { $ref: '#/components/schemas/Slug' }
+            feature: { $ref: '#/components/schemas/FeatureRef' }
+            environment: { $ref: '#/components/schemas/Slug' }
+            segment: { $ref: '#/components/schemas/SegmentName' }
+            expected_version: { $ref: '#/components/schemas/Version' }
+        - type: object
+          required: [op, project, feature, environment, identifier, enabled]
+          properties:
+            op: { const: set_identity_override }
+            project: { $ref: '#/components/schemas/Slug' }
+            feature: { $ref: '#/components/schemas/FeatureRef' }
+            environment: { $ref: '#/components/schemas/Slug' }
+            identifier: { type: string, maxLength: 200 }
+            enabled: { type: boolean }
+            value: { $ref: '#/components/schemas/FlagValue' }
+            comment: { type: [string, 'null'], maxLength: 1000 }
+            expires_at: { type: [string, 'null'], format: date-time }
+            expected_version: { $ref: '#/components/schemas/Version' }
+        - type: object
+          required: [op, project, feature, environment, identifier, expected_version]
+          properties:
+            op: { const: delete_identity_override }
+            project: { $ref: '#/components/schemas/Slug' }
+            feature: { $ref: '#/components/schemas/FeatureRef' }
+            environment: { $ref: '#/components/schemas/Slug' }
+            identifier: { type: string, maxLength: 200 }
+            expected_version: { $ref: '#/components/schemas/Version' }
+      discriminator: { propertyName: op }
+    ChangeSet:
+      type: object
+      required: [ops]
+      properties:
+        comment: { $ref: '#/components/schemas/Comment' }
+        dry_run: { type: boolean, default: false }
+        ops: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/ChangeOp' } }
+    ChangeSetResult:
+      type: object
+      required: [applied, results]
+      properties:
+        group_id: { type: [string, 'null'], description: audit_event.xact_id of the transaction }
+        applied: { type: boolean }
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              op_index: { type: integer }
+              version: { type: [integer, 'null'], format: int64 }
+              before: { type: [object, 'null'] }
+              after: { type: [object, 'null'] }
+        revisions:
+          type: object
+          description: Keyed by "<project>/<env>".
+          additionalProperties: { type: integer, format: int64 }
+    ChangeRequestStatus: { type: string, enum: [open, approved, applied, rejected, withdrawn] }
+    ChangeRequest:
+      type: object
+      required: [id, title, status, ops, author, version]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        comment: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/ChangeRequestStatus' }
+        stale: { type: boolean, description: True if any expected_version no longer matches. }
+        ops: { type: array, items: { $ref: '#/components/schemas/ChangeOp' } }
+        diff: { type: array, items: { type: object } }
+        author: { $ref: '#/components/schemas/Actor' }
+        approvals:
+          type: array
+          items:
+            type: object
+            properties:
+              by: { $ref: '#/components/schemas/Actor' }
+              at: { type: string, format: date-time }
+              comment: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        applied_at: { type: [string, 'null'], format: date-time }
+        group_id: { type: [string, 'null'], description: audit_event.xact_id of the transaction }
+        version: { $ref: '#/components/schemas/Version' }
+
+    Matrix:
+      type: object
+      required: [project, environments, features]
+      properties:
+        project: { $ref: '#/components/schemas/Slug' }
+        environments:
+          type: array
+          items:
+            type: object
+            properties:
+              slug: { $ref: '#/components/schemas/Slug' }
+              name: { type: string }
+              protected: { type: boolean }
+              revision: { type: integer, format: int64 }
+        features:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { $ref: '#/components/schemas/FeatureRef' }
+              description: { type: [string, 'null'] }
+              value_kind: { $ref: '#/components/schemas/ValueKind' }
+              owners: { type: array, items: { type: integer, format: int64 } }
+              archived: { type: boolean }
+              last_changed_at: { type: [string, 'null'], format: date-time }
+              cells:
+                type: object
+                description: Keyed by environment slug; unreadable environments omitted.
+                additionalProperties:
+                  type: object
+                  properties:
+                    enabled: { type: boolean }
+                    value: { $ref: '#/components/schemas/FlagValue' }
+                    version: { $ref: '#/components/schemas/Version' }
+                    segment_overrides: { type: integer }
+                    identity_overrides: { type: integer }
+        next_cursor: { type: [string, 'null'] }
+
+    EvaluateInput:
+      type: object
+      required: [project, environment]
+      properties:
+        project: { $ref: '#/components/schemas/Slug' }
+        environment: { $ref: '#/components/schemas/Slug' }
+        identifier: { type: string, maxLength: 200 }
+        traits: { $ref: '#/components/schemas/Traits' }
+        features: { type: array, items: { $ref: '#/components/schemas/FeatureRef' } }
+        explain: { type: boolean, default: false }
+    EvaluateResult:
+      type: object
+      required: [environment_revision, flags]
+      properties:
+        environment_revision: { type: integer, format: int64 }
+        identifier: { type: [string, 'null'] }
+        flags:
+          type: array
+          items:
+            type: object
+            required: [feature, enabled, value, reason]
+            properties:
+              feature: { $ref: '#/components/schemas/FeatureRef' }
+              enabled: { type: boolean }
+              value: { $ref: '#/components/schemas/FlagValue' }
+              reason:
+                type: object
+                required: [kind]
+                properties:
+                  kind: { type: string, enum: [default, segment_override, identity_override] }
+                  segment: { $ref: '#/components/schemas/SegmentName' }
+                  priority: { type: integer }
+                  comment: { type: [string, 'null'] }
+                  expires_at: { type: [string, 'null'], format: date-time }
+        segments:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { $ref: '#/components/schemas/SegmentName' }
+              matches: { type: boolean }
+        wire: { type: object, description: Exact runtime response body (explain=true). }
+
+    AuditEvent:
+      type: object
+      required: [id, at, actor, action, object]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        group_id: { type: [string, 'null'], description: audit_event.xact_id of the transaction }
+        actor: { $ref: '#/components/schemas/Actor' }
+        action: { type: string, pattern: '^[a-z_]+\\.[a-z_]+$', example: feature_state.update }
+        object:
+          type: object
+          properties:
+            kind: { type: string, example: feature_state }
+            id: { type: [integer, 'null'], format: int64 }
+            project: { type: [string, 'null'] }
+            environment: { type: [string, 'null'] }
+            feature: { type: [string, 'null'] }
+            segment: { type: [string, 'null'] }
+            identifier: { type: [string, 'null'] }
+            name: { type: [string, 'null'] }
+        before: { type: [object, 'null'] }
+        after: { type: [object, 'null'] }
+        diff: { type: array, description: RFC 6902 JSON Patch from before to after., items: { type: object } }
+        comment: { type: [string, 'null'] }
+        ip: { type: [string, 'null'] }
+        user_agent: { type: [string, 'null'] }
+        revert_of: { type: [integer, 'null'], format: int64 }
+        change_request_id: { type: [integer, 'null'], format: int64 }
+
+    ProjectExport:
+      type: object
+      required: [format, project, environments, segments, features]
+      properties:
+        format: { type: string, const: vexil.project/v1 }
+        exported_at: { type: string, format: date-time }
+        source:
+          type: object
+          properties:
+            vexil_version: { type: string }
+            instance: { type: [string, 'null'] }
+        project:
+          type: object
+          required: [slug, name]
+          properties:
+            slug: { $ref: '#/components/schemas/Slug' }
+            name: { type: string }
+            description: { type: [string, 'null'] }
+        environments:
+          type: array
+          items:
+            type: object
+            required: [slug, name]
+            properties:
+              slug: { $ref: '#/components/schemas/Slug' }
+              name: { type: string }
+              protected: { type: boolean }
+              approval_required: { type: boolean }
+              trait_allowlist: { type: [array, 'null'], items: { type: string } }
+              client_key: { type: string, description: Only with include_keys. }
+        segments:
+          type: array
+          items:
+            type: object
+            required: [name, rules]
+            properties:
+              name: { $ref: '#/components/schemas/SegmentName' }
+              description: { type: [string, 'null'] }
+              rules: { $ref: '#/components/schemas/Rule' }
+        features:
+          type: array
+          items:
+            type: object
+            required: [name, value_kind]
+            properties:
+              name: { $ref: '#/components/schemas/FeatureRef' }
+              description: { type: [string, 'null'] }
+              value_kind: { $ref: '#/components/schemas/ValueKind' }
+              value_schema: { type: [object, 'null'] }
+              archived: { type: boolean }
+              owners: { type: array, items: { type: string, format: email } }
+              states:
+                type: object
+                additionalProperties:
+                  type: object
+                  properties:
+                    enabled: { type: boolean }
+                    value: { $ref: '#/components/schemas/FlagValue' }
+                    segment_overrides:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          segment: { $ref: '#/components/schemas/SegmentName' }
+                          priority: { type: integer }
+                          enabled: { type: boolean }
+                          value: { $ref: '#/components/schemas/FlagValue' }
+                    identity_overrides:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          identifier: { type: string }
+                          enabled: { type: boolean }
+                          value: { $ref: '#/components/schemas/FlagValue' }
+                          comment: { type: [string, 'null'] }
+                          expires_at: { type: [string, 'null'], format: date-time }
+    ImportReport:
+      type: object
+      properties:
+        dry_run: { type: boolean }
+        group_id: { type: [string, 'null'], description: audit_event.xact_id of the transaction }
+        created: { type: object, additionalProperties: { type: integer } }
+        updated: { type: object, additionalProperties: { type: integer } }
+        deleted: { type: object, additionalProperties: { type: integer } }
+        warnings: { type: array, items: { type: string } }
+        errors: { type: array, items: { type: string } }
+    FlagsmithImport:
+      type: object
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [analyzing, ready, applying, applied, failed] }
+        plan:
+          type: object
+          properties:
+            projects: { type: array, items: { type: object } }
+            invalid_names:
+              type: array
+              items:
+                type: object
+                properties:
+                  project: { type: string }
+                  name: { type: string }
+                  suggestion: { type: [string, 'null'] }
+                  reason: { type: string }
+            value_kinds:
+              type: object
+              additionalProperties: { $ref: '#/components/schemas/ValueKind' }
+            users_to_invite: { type: array, items: { type: string, format: email } }
+            counts: { type: object, additionalProperties: { type: integer } }
+        error: { type: [string, 'null'] }
+
+    StaleReport:
+      type: object
+      properties:
+        days: { type: integer }
+        environments: { type: array, items: { type: string } }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              feature: { $ref: '#/components/schemas/FeatureRef' }
+              owners: { type: array, items: { type: integer, format: int64 } }
+              value_kind: { $ref: '#/components/schemas/ValueKind' }
+              last_changed_at: { type: [string, 'null'], format: date-time }
+              days_unchanged: { type: integer }
+              state:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  value: { $ref: '#/components/schemas/FlagValue' }
+              last_requested_at:
+                type: [object, 'null']
+                description: 'From Prometheus via VEXIL_PROMETHEUS_URL (D12.1); null when not configured or unreachable ("unknown" in the UI).'
+                additionalProperties: { type: [string, 'null'], format: date-time }
+              suggestion:
+                type: string
+                enum: [remove_flag_keep_code_path_on, remove_flag_and_dead_code, review_value]
+
+    TokenScope:
+      type: object
+      required: [access, max_role]
+      description: Stored in api_token.scope with ids; the API uses slugs.
+      properties:
+        access: { type: string, enum: [read, write] }
+        max_role: { $ref: '#/components/schemas/ScopedRole' }
+        projects:
+          type: [array, 'null']
+          items: { $ref: '#/components/schemas/Slug' }
+          description: null = every project the owner can see.
+        environments:
+          type: [array, 'null']
+          description: null = all environments of the projects in scope, including future ones.
+          items:
+            type: object
+            required: [project, environment]
+            properties:
+              project: { $ref: '#/components/schemas/Slug' }
+              environment: { $ref: '#/components/schemas/Slug' }
+        org: { type: string, enum: [none, read], default: none, description: 'read = org.read + member.read. Tokens never get member.manage, token.* or org.manage.' }
+    TokenCreate:
+      type: object
+      required: [name, kind, expires_at, scope]
+      properties:
+        name: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [personal, service] }
+        owner_user_id: { type: integer, format: int64, description: Required for kind=service (a service account). }
+        expires_at: { type: string, format: date-time }
+        scope: { $ref: '#/components/schemas/TokenScope' }
+    Token:
+      type: object
+      required: [id, name, kind, prefix, scope, owner]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { type: string, enum: [personal, service] }
+        prefix: { type: string, pattern: '^[A-Za-z0-9]{8}$', description: First 8 chars after vx_t_. }
+        scope: { $ref: '#/components/schemas/TokenScope' }
+        owner: { $ref: '#/components/schemas/UserRef' }
+        created_by: { $ref: '#/components/schemas/UserRef' }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time }
+        last_used_at: { type: [string, 'null'], format: date-time }
+        last_used_ip: { type: [string, 'null'] }
+        revoked_at: { type: [string, 'null'], format: date-time }
+        version: { $ref: '#/components/schemas/Version' }
+    ServiceAccount:
+      type: object
+      required: [id, name, org_role]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        org_role: { type: string, enum: [member, viewer] }
+        disabled: { type: boolean }
+        tokens_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        version: { $ref: '#/components/schemas/Version' }

@@ -1,0 +1,499 @@
+openapi: 3.1.0
+info:
+  title: Vexil Runtime API (Flagsmith SDK-compatible)
+  version: 0.1.0-draft
+  summary: Read-only flag evaluation API, wire-compatible with @flagsmith/flagsmith 12.2–12.4.
+  description: |
+    Public runtime half of Vexil. See docs/design/04-runtime-api.md for semantics,
+    SDK compatibility notes and deliberate differences from Flagsmith.
+
+    All flag endpoints require the `X-Environment-Key` header (client or server key).
+    Routes are served both with and without a trailing slash; the canonical form
+    (used by the SDK) has the slash.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://flags.example.com
+    description: Example runtime host (base path /api/v1 is part of each route)
+
+tags:
+  - name: flags
+    description: Flagsmith-compatible SDK endpoints
+  - name: ops
+    description: Liveness and readiness
+
+security:
+  - environmentKey: []
+
+paths:
+  /api/v1/flags/:
+    get:
+      tags: [flags]
+      operationId: getEnvironmentFlags
+      summary: Environment default flags (no identity)
+      description: |
+        Returns every non-deleted feature of the environment's project (archived included)
+        with the environment state. No segment or identity overrides are applied.
+        Supports conditional requests via ETag.
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+        - $ref: '#/components/parameters/SdkUserAgent'
+      responses:
+        '200':
+          description: Flags of the environment, ordered by feature name.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control:
+              schema: { type: string, const: 'private, no-cache' }
+            Vary:
+              schema: { type: string, examples: ['X-Environment-Key'] }
+            X-Flagsmith-Document-Updated-At: { $ref: '#/components/headers/DocumentUpdatedAt' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Flag' }
+              example:
+                - feature: { id: 101, name: wallet_credit_exchange, type: STANDARD }
+                  enabled: true
+                  feature_state_value: null
+                - feature: { id: 102, name: checkout_ab, type: STANDARD }
+                  enabled: true
+                  feature_state_value: 30
+                - feature: { id: 105, name: plan_weights, type: STANDARD }
+                  enabled: true
+                  feature_state_value: '{"year_1":0,"month_1":0,"month_3":100}'
+        '304':
+          description: Not modified (If-None-Match matched the current ETag).
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/Throttled' }
+        '503': { $ref: '#/components/responses/WarmingUp' }
+    options:
+      tags: [flags]
+      operationId: preflightFlags
+      security: []
+      summary: CORS preflight
+      responses:
+        '204': { $ref: '#/components/responses/Preflight' }
+
+  /api/v1/identities/:
+    get:
+      tags: [flags]
+      operationId: getIdentityFlags
+      summary: Flags for an identity, evaluated without traits
+      description: |
+        Used by the SDK when the identity has no traits. Vexil stores no traits, so
+        evaluation uses identity overrides and the environment state only;
+        `traits` is always empty. Writes nothing.
+      parameters:
+        - name: identifier
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Identifier' }
+          example: 'user:42'
+        - name: transient
+          in: query
+          required: false
+          description: Accepted and ignored (nothing is ever persisted).
+          schema: { type: boolean }
+        - $ref: '#/components/parameters/SdkUserAgent'
+      responses:
+        '200':
+          $ref: '#/components/responses/IdentityOk'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/Throttled' }
+        '503': { $ref: '#/components/responses/WarmingUp' }
+    post:
+      tags: [flags]
+      operationId: evaluateIdentity
+      summary: Flags for an identity with request traits
+      description: |
+        Evaluates identity override → segment override (lowest priority wins) →
+        environment state, using only the traits in this request. Every accepted
+        trait is echoed back in `traits` (the SDK relies on it). If `identifier` is
+        absent a UUID is generated and returned. Writes nothing.
+      parameters:
+        - $ref: '#/components/parameters/SdkUserAgent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdentityRequest' }
+            example:
+              identifier: 'user:42'
+              traits:
+                - { trait_key: brand, trait_value: a }
+                - { trait_key: plan, trait_value: 3, transient: true }
+      responses:
+        '200':
+          $ref: '#/components/responses/IdentityOk'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '429': { $ref: '#/components/responses/Throttled' }
+        '503': { $ref: '#/components/responses/WarmingUp' }
+    options:
+      tags: [flags]
+      operationId: preflightIdentities
+      security: []
+      summary: CORS preflight
+      responses:
+        '204': { $ref: '#/components/responses/Preflight' }
+
+  /api/v1/analytics/flags/:
+    post:
+      tags: [flags]
+      operationId: reportFlagAnalytics
+      summary: SDK flag analytics (accepted, counted into metrics)
+      description: |
+        Sent by the SDK only with `enableAnalytics: true`. Counts for names that are
+        features of the key's environment are added to the in-memory counter
+        `vexil_runtime_flag_reads_total{environment,feature}` (Prometheus); other
+        names are dropped. Nothing is written to Postgres (D12.1).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: { type: integer, minimum: 0 }
+            example: { checkout_ab: 12, wallet_credit_exchange: 3 }
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+              example: {}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '429': { $ref: '#/components/responses/Throttled' }
+    options:
+      tags: [flags]
+      operationId: preflightAnalytics
+      security: []
+      summary: CORS preflight
+      responses:
+        '204': { $ref: '#/components/responses/Preflight' }
+
+  /api/v1/environment-document/:
+    get:
+      tags: [flags]
+      operationId: getEnvironmentDocument
+      summary: Full environment document for server-side local evaluation (server key only)
+      description: |
+        Flagsmith engine document format, so official Flagsmith server-side SDKs can
+        run in local-evaluation mode. Enabled with VEXIL_ENV_DOCUMENT=on (off by default).
+        A client key returns 403. Expired identity overrides are omitted.
+      security:
+        - serverKey: []
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Environment document.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control:
+              schema: { type: string, const: 'private, no-cache' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentDocument' }
+        '304':
+          description: Not modified.
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Endpoint disabled on this installation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Detail' }
+              example: { detail: 'Not found.' }
+        '429': { $ref: '#/components/responses/Throttled' }
+        '503': { $ref: '#/components/responses/WarmingUp' }
+
+  /health:
+    get:
+      tags: [ops]
+      operationId: health
+      security: []
+      summary: Liveness
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+  /ready:
+    get:
+      tags: [ops]
+      operationId: ready
+      security: []
+      summary: Readiness (snapshot loaded and fresh enough)
+      description: |
+        Database unavailability alone does not fail readiness: the runtime keeps
+        serving its last snapshot.
+      responses:
+        '200':
+          description: Ready to serve.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, environments, snapshot_age_seconds, db]
+                properties:
+                  status: { type: string, const: ready }
+                  environments: { type: integer, minimum: 0 }
+                  snapshot_age_seconds: { type: number, minimum: 0 }
+                  db: { type: string, enum: [up, down] }
+              example: { status: ready, environments: 6, snapshot_age_seconds: 0.8, db: up }
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, reason]
+                properties:
+                  status: { type: string, const: not_ready }
+                  reason: { type: string }
+              example: { status: not_ready, reason: snapshot not loaded }
+
+components:
+  securitySchemes:
+    environmentKey:
+      type: apiKey
+      in: header
+      name: X-Environment-Key
+      description: Environment client key (public) or server key.
+    serverKey:
+      type: apiKey
+      in: header
+      name: X-Environment-Key
+      description: Environment server key (`ser.…` imported or `vx_s_…`).
+
+  parameters:
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      schema: { type: string }
+    SdkUserAgent:
+      name: Flagsmith-SDK-User-Agent
+      in: header
+      required: false
+      description: Sent by the JS SDK, e.g. `flagsmith-js-sdk/12.4.0`. Used for metrics only.
+      schema: { type: string }
+
+  headers:
+    ETag:
+      description: Strong validator `"<env_id>.<revision>"`.
+      schema: { type: string, examples: ['"12.3481"'] }
+    DocumentUpdatedAt:
+      description: |
+        Environment last update as Unix seconds with fraction. Always a float:
+        the SDK rejects the response if this header does not parse as a number.
+      schema: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', examples: ['1764540000.123'] }
+
+  schemas:
+    Identifier:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: Any string without control characters, e.g. `user:42`, `brand:a`, `app:admin`.
+
+    FeatureRef:
+      type: object
+      required: [id, name, type]
+      properties:
+        id: { type: integer, format: int64, description: Stable feature id (Flagsmith ids preserved on import). }
+        name: { type: string }
+        type: { type: string, const: STANDARD }
+
+    FlagValue:
+      description: |
+        `null` for boolean_only, JSON boolean for bool (D12.2), number for
+        int/percent, string for string, compact JSON text (string) for json.
+      oneOf:
+        - type: 'null'
+        - type: boolean
+        - type: integer
+        - type: string
+
+    Flag:
+      type: object
+      required: [feature, enabled, feature_state_value]
+      properties:
+        feature: { $ref: '#/components/schemas/FeatureRef' }
+        enabled: { type: boolean }
+        feature_state_value: { $ref: '#/components/schemas/FlagValue' }
+
+    TraitValue:
+      description: Scalar only; strings up to 1024 bytes. `null` means "not set".
+      oneOf:
+        - type: 'null'
+        - type: string
+          maxLength: 1024
+        - type: number
+        - type: boolean
+
+    Trait:
+      type: object
+      required: [trait_key, trait_value]
+      properties:
+        trait_key: { type: string, minLength: 1, maxLength: 64 }
+        trait_value: { $ref: '#/components/schemas/TraitValue' }
+        transient:
+          type: boolean
+          description: Accepted and echoed (only when true); nothing is persisted anyway.
+
+    IdentityRequest:
+      type: object
+      properties:
+        identifier:
+          $ref: '#/components/schemas/Identifier'
+        transient:
+          type: boolean
+          description: Accepted and ignored.
+        traits:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/Trait' }
+      additionalProperties: true
+
+    IdentityResponse:
+      type: object
+      required: [identifier, flags, traits]
+      properties:
+        identifier: { $ref: '#/components/schemas/Identifier' }
+        flags:
+          type: array
+          items: { $ref: '#/components/schemas/Flag' }
+        traits:
+          type: array
+          description: Accepted request traits, in request order (empty for GET).
+          items: { $ref: '#/components/schemas/Trait' }
+
+    Detail:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+
+    ValidationErrors:
+      type: object
+      description: DRF-style field errors, e.g. `{"identifier":["Ensure this field has no more than 200 characters."]}`.
+      additionalProperties: true
+
+    EnvironmentDocument:
+      type: object
+      description: Flagsmith engine environment document (see 04-runtime-api.md §5).
+      required: [api_key, project, feature_states]
+      properties:
+        api_key: { type: string }
+        name: { type: string }
+        updated_at: { type: string, format: date-time }
+        project:
+          type: object
+          additionalProperties: true
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            hide_disabled_flags: { type: boolean }
+            organisation: { type: object, additionalProperties: true }
+            segments:
+              type: array
+              items: { type: object, additionalProperties: true }
+        feature_states:
+          type: array
+          items: { type: object, additionalProperties: true }
+        identity_overrides:
+          type: array
+          items: { type: object, additionalProperties: true }
+      additionalProperties: true
+
+  responses:
+    IdentityOk:
+      description: Evaluated flags for the identity.
+      headers:
+        Cache-Control:
+          schema: { type: string, const: no-store }
+        X-Flagsmith-Document-Updated-At: { $ref: '#/components/headers/DocumentUpdatedAt' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IdentityResponse' }
+          example:
+            identifier: 'user:42'
+            flags:
+              - feature: { id: 101, name: wallet_credit_exchange, type: STANDARD }
+                enabled: true
+                feature_state_value: null
+              - feature: { id: 102, name: checkout_ab, type: STANDARD }
+                enabled: true
+                feature_state_value: 50
+            traits:
+              - { trait_key: brand, trait_value: a }
+              - { trait_key: plan, trait_value: 3, transient: true }
+    BadRequest:
+      description: Invalid input (limits, JSON parse error, missing identifier).
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/Detail'
+              - $ref: '#/components/schemas/ValidationErrors'
+          examples:
+            missingIdentifier: { value: { detail: Missing identifier } }
+            tooManyTraits: { value: { traits: ['Ensure this field has no more than 20 elements.'] } }
+    Forbidden:
+      description: Missing or unknown environment key (or client key on a server-key endpoint).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Detail' }
+          example: { detail: Invalid or missing Environment Key }
+    TooLarge:
+      description: Request body over 16 KiB.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Detail' }
+          example: { detail: Request body too large (max 16384 bytes). }
+    Throttled:
+      description: Rate limited (per IP, per key, or unknown-key limiter).
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Detail' }
+          example: { detail: Request was throttled. Expected available in 1 seconds. }
+    WarmingUp:
+      description: No snapshot loaded yet.
+      headers:
+        Retry-After:
+          schema: { type: integer, const: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Detail' }
+          example: { detail: Service warming up }
+    Preflight:
+      description: CORS preflight answer (installation-wide origin policy).
+      headers:
+        Access-Control-Allow-Origin:
+          schema: { type: string, examples: ['*'] }
+        Access-Control-Allow-Methods:
+          schema: { type: string, const: 'GET, POST, OPTIONS' }
+        Access-Control-Allow-Headers:
+          schema:
+            type: string
+            examples: ['X-Environment-Key, Content-Type, Flagsmith-SDK-User-Agent, Flagsmith-Application-Name, Flagsmith-Application-Version, If-None-Match']
+        Access-Control-Max-Age:
+          schema: { type: integer, const: 7200 }
