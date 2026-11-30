@@ -136,12 +136,29 @@ pub const VALUE_KINDS: &[&str] = &["boolean_only", "bool", "int", "percent", "st
 impl Decisions {
     pub fn load(path: &Path) -> Result<Option<Self>> {
         match std::fs::read_to_string(path) {
-            Ok(s) => Ok(Some(
-                serde_norway::from_str(&s)
-                    .with_context(|| format!("parsing {}", path.display()))?,
-            )),
+            Ok(s) => {
+                let mut d: Self = serde_norway::from_str(&s)
+                    .with_context(|| format!("parsing {}", path.display()))?;
+                d.normalize();
+                Ok(Some(d))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        }
+    }
+
+    /// The generated file shows only `action: null` for every item, so for the value-kind
+    /// problems (`percent_candidate`, `mixed_types`) a value written into `action` is read as
+    /// the `value_kind` answer.
+    pub fn normalize(&mut self) {
+        for f in &mut self.features {
+            if matches!(
+                f.problem,
+                FeatureProblem::PercentCandidate | FeatureProblem::MixedTypes
+            ) && f.value_kind.is_none()
+            {
+                f.value_kind = f.action.take();
+            }
         }
     }
 
@@ -378,6 +395,18 @@ mod tests {
         assert_eq!(d.features[0].rename_to.as_deref(), Some("good_name"));
         assert_eq!(d.features[1].value_kind.as_deref(), Some("percent"));
         assert_eq!(d.open_items().len(), 1);
+    }
+
+    #[test]
+    fn action_is_value_kind_for_type_problems() {
+        let mut d = Decisions::default();
+        let mut f = fd(7, FeatureProblem::MixedTypes);
+        f.action = Some("percent".into());
+        d.features.push(f);
+        d.normalize();
+        assert_eq!(d.features[0].value_kind.as_deref(), Some("percent"));
+        assert!(d.features[0].action.is_none());
+        assert!(d.open_items().is_empty());
     }
 
     #[test]

@@ -279,6 +279,9 @@ pub struct NameMap {
     pub skipped: std::collections::HashSet<String>,
     /// `mixed_types` features stored as strings: Flagsmith `5` vs Vexil `"5"` is the decided coercion.
     pub coerced_to_string: std::collections::HashSet<String>,
+    /// `mixed_types` / `percent_candidate` features stored as int or percent: Flagsmith `"5"`
+    /// (a numeric string typed into the UI) vs Vexil `5` is the decided coercion.
+    pub coerced_to_number: std::collections::HashSet<String>,
 }
 
 impl NameMap {
@@ -301,6 +304,11 @@ impl NameMap {
                 }
                 (FeatureProblem::MixedTypes, _) if f.value_kind.as_deref() == Some("string") => {
                     m.coerced_to_string.insert(f.name.clone());
+                }
+                (FeatureProblem::MixedTypes | FeatureProblem::PercentCandidate, _)
+                    if matches!(f.value_kind.as_deref(), Some("int" | "percent")) =>
+                {
+                    m.coerced_to_number.insert(f.name.clone());
                 }
                 _ => {}
             }
@@ -393,9 +401,15 @@ pub fn compare(ctx: &CompareCtx, fs: &Value, vx: &Value) -> (Vec<Diff>, Vec<Diff
                     true,
                 ));
             } else if json_type(&f.value) != json_type(&v.value) {
-                let decided = ctx.names.coerced_to_string.contains(name)
+                let to_string = ctx.names.coerced_to_string.contains(name)
                     && matches!(&f.value, Value::Number(_) | Value::Bool(_))
                     && v.value.as_str() == Some(f.value.to_string().as_str());
+                let to_number = ctx.names.coerced_to_number.contains(name)
+                    && matches!(
+                        (f.value.as_str().map(|t| t.trim().parse::<i64>()), v.value.as_i64()),
+                        (Some(Ok(a)), Some(b)) if a == b
+                    );
+                let decided = to_string || to_number;
                 diffs.push(mk(
                     Some(name),
                     "feature_state_value",
