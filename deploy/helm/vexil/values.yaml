@@ -1,0 +1,162 @@
+# Vexil Helm values. See docs/design/09-operations.md (§1 config, §4 Kubernetes).
+
+image:
+  repository: ghcr.io/scarecrowgit/vexil
+  tag: ""                       # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Database connections come from Secrets (e.g. the ones CloudNativePG generates).
+database:
+  # Used by `vexil migrate` (schema owner).
+  ownerUrlSecret:   { name: vexil-db-owner,   key: uri }
+  # Used by the admin (vexil_app role).
+  adminUrlSecret:   { name: vexil-db-app,     key: uri }
+  # Used by the runtime (vexil_runtime role: SELECT + LISTEN only).
+  runtimeUrlSecret: { name: vexil-db-runtime, key: uri }
+
+# 32+ byte secret for session/CSRF signing and TOTP encryption (admin only).
+secretKey:
+  existingSecret: vexil-secret-key
+  key: secret
+  # Optional previous key during rotation.
+  previousExistingSecret: ""
+  previousKey: secret
+
+# Extra env for every Vexil container (both components and the migrate Job).
+commonEnv:
+  VEXIL_LOG_FORMAT: json
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile: { type: RuntimeDefault }
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+migrations:
+  enabled: true                 # Helm hook Job: pre-install, pre-upgrade
+  args: ["migrate"]
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { cpu: 500m, memory: 128Mi }
+
+runtime:
+  enabled: true
+  replicas: 2
+  args: ["serve", "--mode", "runtime"]
+  env:
+    VEXIL_SNAPSHOT_DIR: /var/lib/vexil/snapshot
+    VEXIL_CORS_ALLOWED_ORIGINS: "*"
+    # VEXIL_TRUSTED_PROXIES: "10.0.0.0/8"
+    # VEXIL_RL_IP_EXEMPT: "10.0.0.0/8"
+  extraEnv: []                  # raw EnvVar list (valueFrom etc.)
+  resources:
+    requests: { cpu: 500m, memory: 128Mi }
+    limits:   { cpu: "2",  memory: 256Mi }   # SLO target: 500 rps on 2 vCPU per replica
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 60
+  pdb:
+    enabled: true
+    minAvailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  probes:
+    startup:   { path: /ready,  periodSeconds: 2,  failureThreshold: 60 }   # waits for the first snapshot
+    readiness: { path: /ready,  periodSeconds: 5,  failureThreshold: 2 }
+    liveness:  { path: /health, periodSeconds: 10, failureThreshold: 3 }
+  terminationGracePeriodSeconds: 30
+  snapshotVolume:
+    enabled: true
+    sizeLimit: 64Mi
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: nginx
+    annotations: {}
+    hosts: [flags.example.com]
+    tls: []
+    # - secretName: flags-tls
+    #   hosts: [flags.example.com]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+admin:
+  enabled: true
+  replicas: 2
+  args: ["serve", "--mode", "admin"]
+  publicUrl: https://flags-admin.example.com
+  env: {}
+  extraEnv: []
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits:   { cpu: "1",  memory: 256Mi }
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  pdb:
+    enabled: true
+    minAvailable: 1
+  topologySpreadConstraints: []
+  probes:
+    startup:   { path: /ready,  periodSeconds: 2,  failureThreshold: 30 }
+    readiness: { path: /ready,  periodSeconds: 5,  failureThreshold: 2 }
+    liveness:  { path: /health, periodSeconds: 10, failureThreshold: 3 }
+  terminationGracePeriodSeconds: 30
+  service:
+    type: ClusterIP
+    port: 80
+  ingress:
+    enabled: false
+    className: nginx
+    annotations: {}
+      # nginx.ingress.kubernetes.io/whitelist-source-range: "<office/VPN CIDRs>"
+    hosts: [flags-admin.example.com]
+    tls: []
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+metrics:
+  port: 9090
+  serviceMonitor:
+    enabled: false              # requires the Prometheus Operator CRDs
+    interval: 15s
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+
+networkPolicy:
+  enabled: false
+  # Pod selector for Postgres (egress target). Empty = allow egress to any pod on 5432.
+  postgresPodSelector: {}
+  # Namespace selector for Prometheus scraping the metrics port.
+  prometheusNamespaceSelector: {}

@@ -1,0 +1,26 @@
+[package]
+name = "vexil-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vexil-core.workspace = true
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+
+[features]
+# Test helpers (`testdb`) for this and downstream crates' tests.
+testing = []
+
+[dev-dependencies]
+vexil-store = { path = ".", features = ["testing"] }
+chrono.workspace = true
+serde_json.workspace = true

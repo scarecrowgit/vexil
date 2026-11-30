@@ -1,0 +1,31 @@
+[package]
+name = "vexil-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Flagsmith-compatible runtime API served from an in-memory snapshot (docs/design/04-runtime-api.md)"
+
+[dependencies]
+vexil-core.workspace = true
+vexil-store.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tower.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+arc-swap.workspace = true
+sqlx.workspace = true
+governor.workspace = true
+metrics.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+vexil-store = { workspace = true, features = ["testing"] }
+tower = { workspace = true, features = ["util"] }
+http-body-util = "0.1"
+tokio = { workspace = true, features = ["full", "test-util"] }

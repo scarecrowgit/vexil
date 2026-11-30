@@ -1,0 +1,45 @@
+[package]
+name = "vexil-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vexil-core.workspace = true
+vexil-store.workspace = true
+axum.workspace = true
+axum-extra.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+utoipa.workspace = true
+utoipa-scalar.workspace = true
+argon2.workspace = true
+totp-rs.workspace = true
+openidconnect = { version = "4", default-features = false }
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+jsonschema.workspace = true
+hmac = "0.13"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+subtle = "2"
+serde_norway = "0.9"
+percent-encoding = "2"
+http = "1"
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }
+http-body-util = "0.1"
+vexil-store = { workspace = true, features = ["testing"] }

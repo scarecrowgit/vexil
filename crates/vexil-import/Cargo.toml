@@ -1,0 +1,40 @@
+[package]
+name = "vexil-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Flagsmith → Vexil importer and the shadow-diff tool (docs/design/08-migration.md)"
+
+# Deliberately independent of vexil-core / vexil-store (the runtime is an optional test-only dep): the importer reads Flagsmith's schema,
+# writes Vexil's schema (migrations/) directly and talks to both runtimes over HTTP only.
+
+[dependencies]
+sqlx.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+clap.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex.workspace = true
+futures.workspace = true
+uuid.workspace = true
+serde_norway = "0.9"
+# Only for the in-process Flagsmith-vs-Vexil shadow test (tests/shadow_runtime.rs).
+vexil-runtime = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+
+[features]
+runtime-shadow = ["dep:vexil-runtime", "dep:axum"]
+
+[[test]]
+name = "shadow_runtime"
+required-features = ["runtime-shadow"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }

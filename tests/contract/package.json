@@ -1,0 +1,28 @@
+{
+  "name": "vexil-contract-tests",
+  "private": true,
+  "description": "Runs the real @flagsmith/flagsmith SDK (12.2, 12.3, 12.4) against a running Vexil (docs/design/04-runtime-api.md §12).",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "seed": "node --experimental-strip-types src/seed-cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "sdk122": "npm:@flagsmith/flagsmith@12.2.0",
+    "sdk123": "npm:@flagsmith/flagsmith@12.3.0",
+    "sdk124": "npm:@flagsmith/flagsmith@12.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4"
+  }
+}

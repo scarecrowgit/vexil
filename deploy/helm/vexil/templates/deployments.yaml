@@ -1,0 +1,203 @@
+{{- $root := . -}}
+{{- range $mode := list "runtime" "admin" }}
+{{- $c := index $root.Values $mode }}
+{{- if $c.enabled }}
+{{- $port := ternary 8080 8081 (eq $mode "runtime") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+spec:
+  {{- if not $c.autoscaling.enabled }}
+  replicas: {{ $c.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels:
+      {{- include "vexil.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $mode }}
+  template:
+    metadata:
+      labels:
+        {{- include "vexil.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $mode }}
+      {{- with $c.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "vexil.serviceAccountName" $root }}
+      automountServiceAccountToken: false
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $root.Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+      {{- with $c.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        - {{- toYaml . | nindent 10 }}
+          labelSelector:
+            matchLabels:
+              {{- include "vexil.selectorLabels" $root | nindent 14 }}
+              app.kubernetes.io/component: {{ $mode }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: vexil
+          image: {{ include "vexil.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: {{ toJson $c.args }}
+          env:
+            {{- include "vexil.componentEnv" (dict "root" $root "c" $c "mode" $mode) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ $root.Values.metrics.port }}
+              protocol: TCP
+          startupProbe:
+            httpGet: { path: {{ $c.probes.startup.path }}, port: http }
+            periodSeconds: {{ $c.probes.startup.periodSeconds }}
+            failureThreshold: {{ $c.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: {{ $c.probes.readiness.path }}, port: http }
+            periodSeconds: {{ $c.probes.readiness.periodSeconds }}
+            failureThreshold: {{ $c.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet: { path: {{ $c.probes.liveness.path }}, port: http }
+            periodSeconds: {{ $c.probes.liveness.periodSeconds }}
+            failureThreshold: {{ $c.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $root.Values.securityContext | nindent 12 }}
+          {{- if and (eq $mode "runtime") $c.snapshotVolume.enabled }}
+          volumeMounts:
+            - name: snapshot
+              mountPath: /var/lib/vexil/snapshot
+          {{- end }}
+      {{- if and (eq $mode "runtime") $c.snapshotVolume.enabled }}
+      volumes:
+        - name: snapshot
+          emptyDir:
+            sizeLimit: {{ $c.snapshotVolume.sizeLimit }}
+      {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+spec:
+  type: {{ $c.service.type }}
+  selector:
+    {{- include "vexil.selectorLabels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+  ports:
+    - name: http
+      port: {{ $c.service.port }}
+      targetPort: http
+    - name: metrics
+      port: {{ $root.Values.metrics.port }}
+      targetPort: metrics
+{{- if $c.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  minReplicas: {{ $c.autoscaling.minReplicas }}
+  maxReplicas: {{ $c.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $c.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- if $c.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+spec:
+  minAvailable: {{ $c.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "vexil.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $mode }}
+{{- end }}
+{{- if $c.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $mode }}
+  {{- with $c.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $c.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with $c.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range $c.ingress.hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+                port: { name: http }
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

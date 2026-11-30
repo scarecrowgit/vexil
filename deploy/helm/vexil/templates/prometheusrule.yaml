@@ -1,0 +1,50 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+# Alert rules from docs/design/09-operations.md §5.3.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "vexil.fullname" . }}
+  labels:
+    {{- include "vexil.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: vexil
+      rules:
+        - alert: VexilDatabaseDown
+          expr: min(vexil_db_up) == 0
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: Vexil cannot reach Postgres; runtime serves the last snapshot, admin is read/write unavailable.
+        - alert: VexilSnapshotStale
+          expr: max(vexil_snapshot_age_seconds) > 300
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: A Vexil replica has not refreshed its flag snapshot for more than 5 minutes.
+        - alert: VexilRuntimeLatencyHigh
+          expr: |
+            histogram_quantile(0.99, sum by (le) (rate(vexil_runtime_request_duration_seconds_bucket[5m]))) > 0.02
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: Runtime p99 above the 20 ms SLO.
+        - alert: VexilRuntimeErrors
+          expr: |
+            sum(rate(vexil_runtime_requests_total{status=~"5.."}[5m]))
+              / clamp_min(sum(rate(vexil_runtime_requests_total[5m])), 1) > 0.01
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: More than 1% of runtime requests fail with 5xx.
+        - alert: VexilRuntimeNotReady
+          expr: |
+            kube_deployment_status_replicas_available{deployment="{{ include "vexil.fullname" . }}-runtime"} < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: No ready Vexil runtime replicas.
+{{- end }}

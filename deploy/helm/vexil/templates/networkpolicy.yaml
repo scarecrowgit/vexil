@@ -1,0 +1,45 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . -}}
+{{- range $mode := list "runtime" "admin" }}
+{{- if (index $root.Values $mode).enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "vexil.fullname" $root }}-{{ $mode }}
+  labels:
+    {{- include "vexil.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vexil.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $mode }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: http
+    - from:
+        - namespaceSelector:
+            {{- toYaml $root.Values.networkPolicy.prometheusNamespaceSelector | nindent 12 }}
+      ports:
+        - port: metrics
+  egress:
+    - to:
+        - podSelector:
+            {{- toYaml $root.Values.networkPolicy.postgresPodSelector | nindent 12 }}
+      ports:
+        - port: 5432
+    - ports:                      # DNS
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- if eq $mode "admin" }}
+    - ports:                      # OIDC providers, SMTP, Prometheus API
+        - port: 443
+        - port: 465
+        - port: 9090
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

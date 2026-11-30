@@ -1,0 +1,42 @@
+[package]
+name = "vexil"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Vexil: a self-hosted, Flagsmith-compatible feature flag service"
+build = "build.rs"
+
+[features]
+default = ["admin", "import"]
+# The Admin API + embedded UI listener (`serve --mode admin|all`, `bootstrap`, `token`).
+admin = ["dep:vexil-admin"]
+# `import flagsmith` and `shadow`.
+import = ["dep:vexil-import"]
+
+[dependencies]
+vexil-core.workspace = true
+vexil-store.workspace = true
+vexil-runtime.workspace = true
+vexil-admin = { workspace = true, optional = true }
+vexil-import = { workspace = true, optional = true }
+clap.workspace = true
+tokio.workspace = true
+axum.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+rust-embed.workspace = true
+sqlx.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+vexil-store = { workspace = true, features = ["testing"] }
+reqwest.workspace = true
+
+[[bin]]
+name = "vexil"
+path = "src/main.rs"

@@ -1,0 +1,13 @@
+Vexil {{ .Chart.AppVersion }} installed as {{ include "vexil.fullname" . }}.
+{{- if .Values.runtime.enabled }}
+
+Runtime (Flagsmith-compatible API):
+  kubectl port-forward svc/{{ include "vexil.fullname" . }}-runtime 8080:{{ .Values.runtime.service.port }}
+  SDK: api = "http://localhost:8080/api/v1/"
+{{- end }}
+{{- if .Values.admin.enabled }}
+
+Admin API + UI: {{ .Values.admin.publicUrl }}
+  First owner invite:
+    kubectl exec deploy/{{ include "vexil.fullname" . }}-admin -- /vexil bootstrap --email you@example.com
+{{- end }}

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: vexil
+description: Self-hosted feature flag service (Flagsmith SDK compatible). Runtime and admin from one image.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/scarecrowgit/vexil
+keywords: [feature-flags, flagsmith]
+annotations:
+  artifacthub.io/license: MIT

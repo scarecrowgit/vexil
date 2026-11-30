@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# vexil-ui is a WASM app built by Trunk; keep it out of native default builds.
+default-members = [
+  "crates/vexil-core",
+  "crates/vexil-store",
+  "crates/vexil-runtime",
+  "crates/vexil-admin",
+  "crates/vexil-import",
+  "crates/vexil",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/scarecrowgit/vexil"
+rust-version = "1.90"
+
+[workspace.dependencies]
+vexil-core = { path = "crates/vexil-core" }
+vexil-store = { path = "crates/vexil-store" }
+vexil-runtime = { path = "crates/vexil-runtime" }
+vexil-admin = { path = "crates/vexil-admin" }
+vexil-import = { path = "crates/vexil-import" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock", "std"] }
+regex = "1"
+semver = "1"
+md-5 = "0.11"
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.10"
+uuid = { version = "1", features = ["v4", "serde"] }
+arc-swap = "1"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+axum = { version = "0.8", features = ["macros"] }
+axum-extra = { version = "0.12", features = ["cookie", "typed-header"] }
+tower = "0.5"
+tower-http = { version = "0.7", features = ["cors", "trace", "limit", "timeout", "request-id", "compression-gzip", "set-header"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "json", "chrono", "uuid"] }
+utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid", "preserve_order"] }
+utoipa-axum = "0.3"
+utoipa-scalar = { version = "0.4", features = ["axum"] }
+governor = "0.10"
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false, features = ["http-listener"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+argon2 = "0.6"
+totp-rs = { version = "6", features = ["gen_secret", "otpauth"] }
+openidconnect = "4"
+clap = { version = "4", features = ["derive", "env"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+jsonschema = { version = "0.63", default-features = false }
+proptest = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.release.package.vexil-ui]
+opt-level = "z"

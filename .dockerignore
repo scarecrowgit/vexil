@@ -1,0 +1,11 @@
+target/
+.dev/
+.git/
+.github/
+**/node_modules/
+crates/vexil-ui/dist/
+tests/contract/node_modules/
+tests/contract/.vitest-*/
+Vexil.html
+*.local
+.env

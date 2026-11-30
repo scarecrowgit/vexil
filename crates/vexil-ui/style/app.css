@@ -1,0 +1,78 @@
+/* App-level layout helpers. The boards use inline styles; these classes are their named equivalents. */
+html, body { margin: 0; background: var(--bg); }
+.vx-side { position: sticky; top: 0; align-self: flex-start; min-height: 100vh; max-width: 280px; }
+.vx-col { display: flex; flex-direction: column; }
+.g4 { gap: 4px; } .g6 { gap: 6px; } .g8 { gap: 8px; } .g12 { gap: 12px; } .g16 { gap: 16px; } .g24 { gap: 24px; } .g32 { gap: 32px; }
+.vx-wrap { display: flex; flex-wrap: wrap; }
+.vx-center { align-items: center; }
+.vx-grow { flex: 1 1 auto; min-width: 0; }
+.vx-pad { padding: 16px; } .vx-pad24 { padding: 24px; } .vx-pad32 { padding: 32px; }
+.vx-mutedtext { color: var(--ink-muted); }
+.vx-inktext { color: var(--ink); }
+.vx-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; }
+.vx-strip-text { color: var(--ink-muted); flex: 1 1 320px; }
+.vx-headtext { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.vx-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.vx-count { margin-left: auto; padding-bottom: 10px; }
+.vx-bl { border-left: 1px solid var(--rule); }
+.vx-bt { border-top: 1px solid var(--rule); }
+.vx-cellval { cursor: pointer; background: none; border: 0; padding: 0; text-align: left; max-width: 100%; }
+.vx-cellval:hover .vx-val { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.vx-th.is-group { color: var(--ink); border-left: 1px solid var(--rule); }
+.vx-th-env { border-left: 1px solid var(--rule); border-top: 1px solid var(--rule); flex-wrap: wrap; gap: 4px; }
+.vx-ro { font-size: 11px; color: var(--warn); }
+.vx-split { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+.vx-form { flex: 999 1 520px; max-width: 720px; padding: 24px; display: flex; flex-direction: column; gap: 24px; }
+.vx-aside { min-width: 0; flex: 1 1 280px; display: flex; flex-direction: column; gap: 16px; }
+.vx-formfoot { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--rule); padding-top: 24px; }
+.vx-textarea { height: 88px; padding: 8px 12px; resize: vertical; }
+.vx-textarea.is-mono { height: 132px; font: 500 13px/20px var(--font-mono); }
+.vx-check-row { display: flex; gap: 12px; align-items: center; min-height: 44px; font-size: 15px; }
+.vx-check-row input { width: 18px; height: 18px; accent-color: var(--ink); }
+.vx-fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vx-legend { padding: 0 0 8px; }
+.vx-blocked { max-width: 640px; padding: 32px; display: flex; flex-direction: column; gap: 16px; }
+.vx-bigicon { width: 32px; height: 32px; color: var(--ink-muted); }
+.vx-av-sm { width: 18px; height: 18px; font-size: 10px; }
+.vx-range { flex: 0 0 200px; accent-color: var(--ink); height: 44px; }
+.vx-section { display: flex; flex-direction: column; gap: 16px; }
+.vx-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.vx-kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; align-items: baseline; }
+.vx-kv dt { font: 500 12px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+.vx-kv dd { margin: 0; }
+.vx-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.vx-stat { padding: 16px; display: flex; flex-direction: column; gap: 4px; border-left: 1px solid var(--rule); }
+.vx-stat:first-child { border-left: 0; }
+.vx-stat-n { font: 800 28px/34px var(--font-sans); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.vx-step { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-left: 1px solid var(--rule); color: var(--ink-muted); font: 500 13px/20px var(--font-sans); }
+.vx-step:first-child { border-left: 0; }
+.vx-step.is-current { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); }
+.vx-step.is-done { color: var(--ink); }
+.vx-stepno { font: 500 12px/16px var(--font-mono); color: var(--ink-muted); }
+.vx-strike { text-decoration: line-through; color: var(--ink-muted); }
+.vx-ok { color: var(--live); } .vx-bad { color: var(--danger); } .vx-warn { color: var(--warn); }
+.vx-select-sm { height: 32px; font-size: 13px; padding: 0 8px; }
+.vx-rule { border: 1px solid var(--rule); background: var(--surface); }
+.vx-rule-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--rule); background: var(--surface-2); }
+.vx-rule-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.vx-cond { display: grid; grid-template-columns: 24px minmax(120px, 1fr) 150px minmax(140px, 1.4fr) 32px; gap: 8px; align-items: center; }
+.vx-mark { font: 600 14px/1 var(--font-mono); text-align: center; }
+.vx-list-item { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+.vx-qr { width: 148px; height: 148px; background: var(--ink); display: grid; grid-template-columns: repeat(21, 1fr); padding: 8px; box-sizing: border-box; }
+.vx-qr span { background: var(--ink-inverse); }
+.vx-qr span.on { background: var(--ink); }
+.vx-codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 24px; }
+.vx-signin { min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font-family: var(--font-sans); padding: 24px; box-sizing: border-box; }
+.vx-signin-card { width: min(420px, 100%); padding: 32px; display: flex; flex-direction: column; gap: 20px; }
+.vx-otp { font: 500 28px/36px var(--font-mono); letter-spacing: .4em; text-align: center; height: 56px; }
+.vx-mockbar { padding: 8px 12px 0; display: flex; flex-direction: column; gap: 6px; }
+.vx-empty { padding: 32px; text-align: center; color: var(--ink-muted); }
+.vx-tablebtn { all: unset; cursor: pointer; }
+.vx-pre-wrap { white-space: pre-wrap; word-break: break-all; }
+.vx-expand { padding: 12px 16px 16px; background: var(--bg); border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 12px; }
+.vx-tip { position: relative; }
+.vx-hint { font-size: 12px; color: var(--ink-muted); }
+.vx-row-leave { animation: ln-toast-out var(--duration-base) var(--ease-exit) both; }
+.vx-overlay-panel { width: min(560px, calc(100vw - 32px)) !important; }
+.vx-matrix-wrap { position: relative; }
+@media (max-width: 1100px) { .vx-main { padding: 24px; } }
