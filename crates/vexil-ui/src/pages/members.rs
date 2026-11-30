@@ -1,6 +1,6 @@
 //! Members and roles (board "Members and roles").
 
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
@@ -12,8 +12,14 @@ const ROLES: [&str; 4] = ["admin", "editor", "toggler", "viewer"];
 
 /// The compressed roles × actions matrix from 06-rbac-security.md.
 const CAN: [(&str, &str); 9] = [
-    ("View flags, values and history", "admin editor toggler viewer"),
-    ("Turn flags on and off, change values", "admin editor toggler"),
+    (
+        "View flags, values and history",
+        "admin editor toggler viewer",
+    ),
+    (
+        "Turn flags on and off, change values",
+        "admin editor toggler",
+    ),
     ("Set identity overrides", "admin editor toggler"),
     ("Create, edit and archive flags", "admin editor"),
     ("Edit segments and segment overrides", "admin editor"),
@@ -44,14 +50,21 @@ pub fn Members() -> impl IntoView {
 
     Effect::new(move |_| {
         let _ = refresh.get();
-        let projects: Vec<String> = s.projects.with(|p| p.iter().map(|x| x.slug.clone()).collect());
+        let projects: Vec<String> = s
+            .projects
+            .with(|p| p.iter().map(|x| x.slug.clone()).collect());
         leptos::task::spawn_local(async move {
             if let Ok(o) = api::get::<OrgSettings>("/org").await {
                 org.set(Some(o));
             }
             let mut out = BTreeMap::new();
             for p in projects {
-                if let Ok(pg) = api::get::<Page<RoleBinding>>(&format!("/projects/{}/role-bindings", api::enc(&p))).await {
+                if let Ok(pg) = api::get::<Page<RoleBinding>>(&format!(
+                    "/projects/{}/role-bindings",
+                    api::enc(&p)
+                ))
+                .await
+                {
                     out.insert(p, pg.items);
                 }
             }
@@ -63,9 +76,14 @@ pub fn Members() -> impl IntoView {
     });
     Effect::new(move |_| {
         if selected.get().is_none()
-            && let Some(m) = s.members.with(|ms| ms.iter().find(|m| m.kind == "human" && m.org_role == "member").map(|m| m.id)) {
-                selected.set(Some(m));
-            }
+            && let Some(m) = s.members.with(|ms| {
+                ms.iter()
+                    .find(|m| m.kind == "human" && m.org_role == "member")
+                    .map(|m| m.id)
+            })
+        {
+            selected.set(Some(m));
+        }
     });
 
     let can_manage = Memo::new(move |_| {
@@ -76,24 +94,63 @@ pub fn Members() -> impl IntoView {
         let _ = s.perms.get();
         s.can_org("org.manage")
     });
-    let humans = Memo::new(move |_| s.members.with(|m| m.iter().filter(|m| m.kind == "human").cloned().collect::<Vec<_>>()));
-    let services = Memo::new(move |_| s.members.with(|m| m.iter().filter(|m| m.kind == "service").cloned().collect::<Vec<_>>()));
-    let shown = Memo::new(move |_| if tab.get() == "people" { humans.get() } else { services.get() });
+    let humans = Memo::new(move |_| {
+        s.members.with(|m| {
+            m.iter()
+                .filter(|m| m.kind == "human")
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let services = Memo::new(move |_| {
+        s.members.with(|m| {
+            m.iter()
+                .filter(|m| m.kind == "service")
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let shown = Memo::new(move |_| {
+        if tab.get() == "people" {
+            humans.get()
+        } else {
+            services.get()
+        }
+    });
     let projects = Memo::new(move |_| s.projects.get());
 
     let summary = move |m: &Member, project: &str| -> String {
         if m.org_role == "owner" || m.org_role == "admin" {
             return "Admin everywhere".into();
         }
-        let envs: Vec<Environment> = s.project(project).map(|p| p.environments).unwrap_or_default();
-        let bs: Vec<RoleBinding> = bindings.with(|b| b.get(project).map(|v| v.iter().filter(|x| x.user.id == m.id).cloned().collect()).unwrap_or_default());
-        let proj_role = bs.iter().find(|b| b.environment.is_none()).map(|b| b.role.clone());
+        let envs: Vec<Environment> = s
+            .project(project)
+            .map(|p| p.environments)
+            .unwrap_or_default();
+        let bs: Vec<RoleBinding> = bindings.with(|b| {
+            b.get(project)
+                .map(|v| v.iter().filter(|x| x.user.id == m.id).cloned().collect())
+                .unwrap_or_default()
+        });
+        let proj_role = bs
+            .iter()
+            .find(|b| b.environment.is_none())
+            .map(|b| b.role.clone());
         if bs.is_empty() {
-            return if m.org_role == "viewer" { "Viewer".into() } else { "No access".into() };
+            return if m.org_role == "viewer" {
+                "Viewer".into()
+            } else {
+                "No access".into()
+            };
         }
         let mut by_role: Vec<(String, Vec<String>)> = vec![];
         for e in &envs {
-            let r = bs.iter().find(|b| b.environment.as_deref() == Some(&e.slug)).map(|b| b.role.clone()).or(proj_role.clone()).unwrap_or_else(|| "none".into());
+            let r = bs
+                .iter()
+                .find(|b| b.environment.as_deref() == Some(&e.slug))
+                .map(|b| b.role.clone())
+                .or(proj_role.clone())
+                .unwrap_or_else(|| "none".into());
             match by_role.iter_mut().find(|x| x.0 == r) {
                 Some(x) => x.1.push(e.slug.clone()),
                 None => by_role.push((r, vec![e.slug.clone()])),
@@ -102,19 +159,36 @@ pub fn Members() -> impl IntoView {
         if by_role.len() == 1 {
             return format!("{} everywhere", util::role_title(&by_role[0].0));
         }
-        by_role.into_iter().map(|(r, es)| format!("{} {}", util::role_title(&r), es.join("/"))).collect::<Vec<_>>().join(" · ")
+        by_role
+            .into_iter()
+            .map(|(r, es)| format!("{} {}", util::role_title(&r), es.join("/")))
+            .collect::<Vec<_>>()
+            .join(" · ")
     };
 
     let set_binding = move |uid: i64, project: String, env: Option<String>, role: String| {
         leptos::task::spawn_local(async move {
             let path = match &env {
-                Some(e) => format!("/projects/{}/environments/{}/role-bindings/{uid}", api::enc(&project), api::enc(e)),
+                Some(e) => format!(
+                    "/projects/{}/environments/{}/role-bindings/{uid}",
+                    api::enc(&project),
+                    api::enc(e)
+                ),
                 None => format!("/projects/{}/role-bindings/{uid}", api::enc(&project)),
             };
-            let r = if role == "inherit" { api::write(Method::Delete, &path, None, None).await } else { api::write(Method::Put, &path, Some(json!({"role": role})), None).await };
+            let r = if role == "inherit" {
+                api::write(Method::Delete, &path, None, None).await
+            } else {
+                api::write(Method::Put, &path, Some(json!({"role": role})), None).await
+            };
             match r {
                 Ok(_) => {
-                    flash.update(|f| *f = (format!("{project}/{}", env.clone().unwrap_or_default()), f.1 + 1));
+                    flash.update(|f| {
+                        *f = (
+                            format!("{project}/{}", env.clone().unwrap_or_default()),
+                            f.1 + 1,
+                        )
+                    });
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -126,7 +200,11 @@ pub fn Members() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::write(Method::Patch, "/org", Some(json!({"require_2fa": v})), ver).await {
                 Ok(_) => {
-                    t.info(if v { "2FA is now required for every member." } else { "2FA is optional again." });
+                    t.info(if v {
+                        "2FA is now required for every member."
+                    } else {
+                        "2FA is optional again."
+                    });
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -138,7 +216,10 @@ pub fn Members() -> impl IntoView {
         let body = json!({"email": inv_email.get_untracked(), "org_role": inv_role.get_untracked(), "ttl_hours": inv_ttl.get_untracked().parse::<i64>().unwrap_or(48)});
         leptos::task::spawn_local(async move {
             match api::send::<Invite>(Method::Post, "/invites", body, None).await {
-                Ok((inv, _)) => inv_url.set(Some(inv.url.unwrap_or_else(|| "(the server did not return a link)".into()))),
+                Ok((inv, _)) => inv_url
+                    .set(Some(inv.url.unwrap_or_else(|| {
+                        "(the server did not return a link)".into()
+                    }))),
                 Err(e) => t.error(&e),
             }
             inv_busy.set(false);
@@ -157,8 +238,19 @@ pub fn Members() -> impl IntoView {
             h.len()
         )
     };
-    let grid_cols = move || format!("grid-template-columns: minmax(220px, 2fr) 110px repeat({}, 1.5fr) 70px 120px; min-width: 900px;", projects.with(Vec::len).max(1));
-    let sel_member = Memo::new(move |_| s.members.with(|ms| selected.get().and_then(|id| ms.iter().find(|m| m.id == id).cloned())));
+    let grid_cols = move || {
+        format!(
+            "grid-template-columns: minmax(220px, 2fr) 110px repeat({}, 1.5fr) 70px 120px; min-width: 900px;",
+            projects.with(Vec::len).max(1)
+        )
+    };
+    let sel_member = Memo::new(move |_| {
+        s.members.with(|ms| {
+            selected
+                .get()
+                .and_then(|id| ms.iter().find(|m| m.id == id).cloned())
+        })
+    });
 
     view! {
         <div class="vx-head">

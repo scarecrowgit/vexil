@@ -1,15 +1,15 @@
 //! "What does this identity see?" (board "Evaluate identity").
 
 use super::project_param;
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::preview;
 use crate::state::{session, toasts};
 use crate::util;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_router::NavigateOptions;
-use serde_json::{json, Value};
+use leptos_router::hooks::{use_navigate, use_query_map};
+use serde_json::{Value, json};
 
 #[component]
 pub fn EvaluateIdentity() -> impl IntoView {
@@ -21,30 +21,61 @@ pub fn EvaluateIdentity() -> impl IntoView {
 
     let q = |k: &str| query.with_untracked(|q| q.get(k)).unwrap_or_default();
     let env = RwSignal::new(q("env"));
-    let identifier = RwSignal::new(if q("id").is_empty() { "user:184467".to_string() } else { q("id") });
-    let traits = RwSignal::new(if q("traits").is_empty() { "brand=a, app_version=3.20.1".to_string() } else { q("traits") });
+    let identifier = RwSignal::new(if q("id").is_empty() {
+        "user:184467".to_string()
+    } else {
+        q("id")
+    });
+    let traits = RwSignal::new(if q("traits").is_empty() {
+        "brand=a, app_version=3.20.1".to_string()
+    } else {
+        q("traits")
+    });
     let loading = RwSignal::new(false);
     let result = RwSignal::new(None::<EvaluateResult>);
     let ran_for = RwSignal::new((String::new(), String::new()));
 
-    let envs = Memo::new(move |_| s.project(&project.get()).map(|p| p.environments).unwrap_or_default());
+    let envs = Memo::new(move |_| {
+        s.project(&project.get())
+            .map(|p| p.environments)
+            .unwrap_or_default()
+    });
     Effect::new(move |_| {
         let es = envs.get();
         if env.with_untracked(|e| e.is_empty() || !es.iter().any(|x| &x.slug == e))
-            && let Some(first) = es.iter().find(|e| e.slug == "prod").or(es.first()) {
-                env.set(first.slug.clone());
-            }
+            && let Some(first) = es.iter().find(|e| e.slug == "prod").or(es.first())
+        {
+            env.set(first.slug.clone());
+        }
     });
-    let env_opts = Signal::derive(move || envs.get().into_iter().map(|e| (e.slug.clone(), e.slug)).collect::<Vec<_>>());
+    let env_opts = Signal::derive(move || {
+        envs.get()
+            .into_iter()
+            .map(|e| (e.slug.clone(), e.slug))
+            .collect::<Vec<_>>()
+    });
 
     let run = move || {
-        let (p, e, id, tr) = (project.get_untracked(), env.get_untracked(), identifier.get_untracked(), traits.get_untracked());
+        let (p, e, id, tr) = (
+            project.get_untracked(),
+            env.get_untracked(),
+            identifier.get_untracked(),
+            traits.get_untracked(),
+        );
         if e.is_empty() {
             return;
         }
         navigate(
-            &format!("/p/{p}/evaluate?env={e}&id={}&traits={}", api::enc(&id), api::enc(&tr)),
-            NavigateOptions { replace: true, scroll: false, ..Default::default() },
+            &format!(
+                "/p/{p}/evaluate?env={e}&id={}&traits={}",
+                api::enc(&id),
+                api::enc(&tr)
+            ),
+            NavigateOptions {
+                replace: true,
+                scroll: false,
+                ..Default::default()
+            },
         );
         let parsed = preview::parse_traits(&tr.replace(',', "\n"));
         loading.set(true);
@@ -78,18 +109,35 @@ pub fn EvaluateIdentity() -> impl IntoView {
         result.with(|r| {
             let Some(r) = r else { return String::new() };
             let n = |k: &str| r.flags.iter().filter(|f| f.reason.kind == k).count();
-            format!("{} identity · {} segment · {} default", n("identity_override"), n("segment_override"), n("default"))
+            format!(
+                "{} identity · {} segment · {} default",
+                n("identity_override"),
+                n("segment_override"),
+                n("default")
+            )
         })
     });
     let wire = Memo::new(move |_| {
-        result.with(|r| r.as_ref().and_then(|r| r.wire.clone()).map(|w| serde_json::to_string_pretty(&w).unwrap_or_default()).unwrap_or_default())
+        result.with(|r| {
+            r.as_ref()
+                .and_then(|r| r.wire.clone())
+                .map(|w| serde_json::to_string_pretty(&w).unwrap_or_default())
+                .unwrap_or_default()
+        })
     });
     let copy_curl = Callback::new(move |_| {
         let (p, e) = (project.get_untracked(), env.get_untracked());
         let parsed = preview::parse_traits(&traits.get_untracked().replace(',', "\n"));
-        let tl: Vec<Value> = parsed.iter().map(|(k, v)| json!({"trait_key": k, "trait_value": v})).collect();
+        let tl: Vec<Value> = parsed
+            .iter()
+            .map(|(k, v)| json!({"trait_key": k, "trait_value": v}))
+            .collect();
         let body = json!({"identifier": identifier.get_untracked(), "traits": tl});
-        let key = if s.can_env(&p, &e, "key.read_client") { "$CLIENT_KEY".to_string() } else { "<client key>".into() };
+        let key = if s.can_env(&p, &e, "key.read_client") {
+            "$CLIENT_KEY".to_string()
+        } else {
+            "<client key>".into()
+        };
         let origin = util::window().location().origin().unwrap_or_default();
         util::copy(&format!(
             "curl -s -X POST '{origin}/api/v1/identities/' \\\n  -H 'X-Environment-Key: {key}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{}'",

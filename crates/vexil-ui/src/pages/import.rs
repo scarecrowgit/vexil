@@ -1,6 +1,6 @@
 //! Import from Flagsmith (board "Import from Flagsmith").
 
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::toasts;
 use leptos::prelude::*;
@@ -22,9 +22,16 @@ pub fn ImportFlagsmith() -> impl IntoView {
         analyzing.set(true);
         let body = json!({"source": {"kind": "postgres", "url": source.get_untracked()}});
         leptos::task::spawn_local(async move {
-            match api::send::<FlagsmithImport>(Method::Post, "/imports/flagsmith", body, None).await {
+            match api::send::<FlagsmithImport>(Method::Post, "/imports/flagsmith", body, None).await
+            {
                 Ok((i, _)) => {
-                    decisions.set(i.plan.invalid_names.iter().map(|n| (n.name.clone(), String::new())).collect());
+                    decisions.set(
+                        i.plan
+                            .invalid_names
+                            .iter()
+                            .map(|n| (n.name.clone(), String::new()))
+                            .collect(),
+                    );
                     imp.set(Some(i));
                 }
                 Err(e) => t.error(&e),
@@ -32,9 +39,13 @@ pub fn ImportFlagsmith() -> impl IntoView {
             analyzing.set(false);
         });
     });
-    let decided = Memo::new(move |_| decisions.with(|d| (d.values().filter(|v| !v.is_empty()).count(), d.len())));
+    let decided = Memo::new(move |_| {
+        decisions.with(|d| (d.values().filter(|v| !v.is_empty()).count(), d.len()))
+    });
     let run = move |dry: bool| {
-        let Some(id) = imp.with_untracked(|i| i.as_ref().map(|i| i.id.clone())) else { return };
+        let Some(id) = imp.with_untracked(|i| i.as_ref().map(|i| i.id.clone())) else {
+            return;
+        };
         let names: Vec<serde_json::Value> = imp.with_untracked(|i| {
             i.as_ref()
                 .map(|i| {
@@ -51,7 +62,14 @@ pub fn ImportFlagsmith() -> impl IntoView {
         });
         applying.set(true);
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, &format!("/imports/{}/apply", api::enc(&id)), Some(json!({"dry_run": dry, "decisions": {"names": names}})), None).await {
+            match api::write(
+                Method::Post,
+                &format!("/imports/{}/apply", api::enc(&id)),
+                Some(json!({"dry_run": dry, "decisions": {"names": names}})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     if dry {
                         dry_done.set(true);
@@ -81,24 +99,69 @@ pub fn ImportFlagsmith() -> impl IntoView {
         let names = imp.with(|i| i.as_ref().map(|i| i.plan.invalid_names.len()).unwrap_or(0));
         let applied = imp.with(|i| i.as_ref().is_some_and(|i| i.status == "applied"));
         [
-            ("Connect", if imp.with(Option::is_some) { "Source read".to_string() } else { "Not connected".into() }),
+            (
+                "Connect",
+                if imp.with(Option::is_some) {
+                    "Source read".to_string()
+                } else {
+                    "Not connected".into()
+                },
+            ),
             ("Review", format!("{names} names to fix")),
-            ("Import", if applied { "Applied".into() } else if dry_done.get() { "Dry run done".into() } else { "Dry run first".into() }),
+            (
+                "Import",
+                if applied {
+                    "Applied".into()
+                } else if dry_done.get() {
+                    "Dry run done".into()
+                } else {
+                    "Dry run first".into()
+                },
+            ),
             ("Shadow diff", "Run vexil shadow".to_string()),
             ("Cutover", "DNS switch".to_string()),
         ]
     };
-    let count = move |k: &str| imp.with(|i| i.as_ref().and_then(|i| i.plan.counts.get(k).copied())).map(fmt_n).unwrap_or_else(|| "—".into());
+    let count = move |k: &str| {
+        imp.with(|i| i.as_ref().and_then(|i| i.plan.counts.get(k).copied()))
+            .map(fmt_n)
+            .unwrap_or_else(|| "—".into())
+    };
     let summary: [(&str, &str, &str, bool); 9] = [
         ("Projects", "", "projects", false),
         ("Environments", "same client keys", "environments", false),
-        ("Features", "value type inferred from data", "features", false),
+        (
+            "Features",
+            "value type inferred from data",
+            "features",
+            false,
+        ),
         ("Segments", "with rules", "segments", false),
-        ("Segment overrides", "with priorities", "segment_overrides", false),
-        ("Identity overrides", "get an expiry", "identity_overrides", false),
+        (
+            "Segment overrides",
+            "with priorities",
+            "segment_overrides",
+            false,
+        ),
+        (
+            "Identity overrides",
+            "get an expiry",
+            "identity_overrides",
+            false,
+        ),
         ("Users", "as invites, no passwords", "users", false),
-        ("Audit entries", "best effort, marked legacy", "audit_events", false),
-        ("Identities without overrides", "not imported, not needed", "identities_skipped", true),
+        (
+            "Audit entries",
+            "best effort, marked legacy",
+            "audit_events",
+            false,
+        ),
+        (
+            "Identities without overrides",
+            "not imported, not needed",
+            "identities_skipped",
+            true,
+        ),
     ];
 
     view! {

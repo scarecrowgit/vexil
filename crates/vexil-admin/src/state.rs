@@ -39,6 +39,9 @@ pub struct AdminConfig {
     pub oidc_require_totp: bool,
     /// Prometheus base URL for "last requested" (D12.1).
     pub prometheus_url: Option<String>,
+    /// Public base URL of the runtime listener (VEXIL_PUBLIC_RUNTIME_URL), shown to people who
+    /// wire up SDKs. `None`: unknown (the UI falls back to its own origin).
+    pub runtime_public_url: Option<String>,
     /// Trust `X-Forwarded-For` for the client IP.
     pub trust_proxy: bool,
     pub token_max_ttl: Duration,
@@ -57,6 +60,7 @@ impl Default for AdminConfig {
             oidc: Vec::new(),
             oidc_require_totp: false,
             prometheus_url: None,
+            runtime_public_url: None,
             trust_proxy: false,
             token_max_ttl: Duration::from_secs(365 * 86400),
             identity_override_max_ttl: Duration::from_secs(90 * 86400),

@@ -90,7 +90,7 @@ impl OpOutcome {
 // Feature states
 // ---------------------------------------------------------------------------------------------
 
-pub const STATE_SELECT: &str = "SELECT fs.id, fs.enabled, fs.value, fs.updated_at, fs.version,
+pub const STATE_SELECT: &str = "SELECT fs.id, fs.environment_id, fs.enabled, fs.value, fs.updated_at, fs.version,
         fs.updated_by_user, u.name AS user_name, fs.updated_by_token, t.name AS token_name,
         (SELECT count(*) FROM segment_override so WHERE so.feature_id = fs.feature_id AND so.environment_id = fs.environment_id) AS so_count,
         (SELECT count(*) FROM identity_override io WHERE io.feature_id = fs.feature_id AND io.environment_id = fs.environment_id

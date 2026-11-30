@@ -2,13 +2,13 @@
 //! change-in-several-environments dialog (board "Protected change across projects").
 
 use super::project_param;
-use crate::api::{self, types::*, ApiError, Method};
+use crate::api::{self, ApiError, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_router::NavigateOptions;
+use leptos_router::hooks::{use_navigate, use_query_map};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 
@@ -38,8 +38,16 @@ pub fn FlagsMatrix() -> impl IntoView {
     // ── filters (initialised from the URL, written back with replace) ──
     let qp = |k: &str| query.with_untracked(|q| q.get(k)).unwrap_or_default();
     let search = RwSignal::new(qp("q"));
-    let kind = RwSignal::new(if qp("kind").is_empty() { "all".to_string() } else { qp("kind") });
-    let owner = RwSignal::new(if qp("owner").is_empty() { "anyone".to_string() } else { qp("owner") });
+    let kind = RwSignal::new(if qp("kind").is_empty() {
+        "all".to_string()
+    } else {
+        qp("kind")
+    });
+    let owner = RwSignal::new(if qp("owner").is_empty() {
+        "anyone".to_string()
+    } else {
+        qp("owner")
+    });
     let stale_on = RwSignal::new(qp("stale") == "1");
     let full_on = RwSignal::new(qp("full") == "1");
     {
@@ -63,8 +71,20 @@ pub fn FlagsMatrix() -> impl IntoView {
                 qs.push("full=1".into());
             }
             if first.is_some() {
-                let url = format!("/p/{}/flags{}{}", project.get_untracked(), if qs.is_empty() { "" } else { "?" }, qs.join("&"));
-                navigate(&url, NavigateOptions { replace: true, scroll: false, ..Default::default() });
+                let url = format!(
+                    "/p/{}/flags{}{}",
+                    project.get_untracked(),
+                    if qs.is_empty() { "" } else { "?" },
+                    qs.join("&")
+                );
+                navigate(
+                    &url,
+                    NavigateOptions {
+                        replace: true,
+                        scroll: false,
+                        ..Default::default()
+                    },
+                );
             }
         });
     }
@@ -72,7 +92,8 @@ pub fn FlagsMatrix() -> impl IntoView {
     // ── data ──
     let matrix = RwSignal::new(None::<Matrix>);
     let load_error = RwSignal::new(None::<String>);
-    let cells: StoredValue<HashMap<CellKey, RwSignal<MatrixCell>>> = StoredValue::new(HashMap::new());
+    let cells: StoredValue<HashMap<CellKey, RwSignal<MatrixCell>>> =
+        StoredValue::new(HashMap::new());
     let linked: RwSignal<BTreeMap<String, Matrix>> = RwSignal::new(BTreeMap::new()); // other projects' matrices
     let refresh = RwSignal::new(0u64);
     let flash = RwSignal::new((String::new(), 0u64));
@@ -103,7 +124,12 @@ pub fn FlagsMatrix() -> impl IntoView {
         let _ = t.reverted.get();
         let _ = s.projects.with(Vec::len);
         leptos::task::spawn_local(async move {
-            match api::get::<Matrix>(&format!("/projects/{}/matrix?include=overrides_count", api::enc(&p))).await {
+            match api::get::<Matrix>(&format!(
+                "/projects/{}/matrix?include=overrides_count",
+                api::enc(&p)
+            ))
+            .await
+            {
                 Ok(m) => {
                     merge(&m);
                     matrix.set(Some(m));
@@ -112,10 +138,17 @@ pub fn FlagsMatrix() -> impl IntoView {
                 Err(e) => load_error.set(Some(e.message())),
             }
             // Same-name flags in other projects ("+ admin project") and their state for linked changes.
-            let others: Vec<String> = s.projects.with_untracked(|ps| ps.iter().filter(|x| x.slug != p).map(|x| x.slug.clone()).collect());
+            let others: Vec<String> = s.projects.with_untracked(|ps| {
+                ps.iter()
+                    .filter(|x| x.slug != p)
+                    .map(|x| x.slug.clone())
+                    .collect()
+            });
             let mut out = BTreeMap::new();
             for o in others {
-                if let Ok(m) = api::get::<Matrix>(&format!("/projects/{}/matrix", api::enc(&o))).await {
+                if let Ok(m) =
+                    api::get::<Matrix>(&format!("/projects/{}/matrix", api::enc(&o))).await
+                {
                     out.insert(o, m);
                 }
             }
@@ -125,7 +158,9 @@ pub fn FlagsMatrix() -> impl IntoView {
     // Refetch every 10 s while the page is visible.
     let poll = set_interval_with_handle(
         move || {
-            let visible = util::window().document().is_some_and(|d| d.visibility_state() == web_sys::VisibilityState::Visible);
+            let visible = util::window()
+                .document()
+                .is_some_and(|d| d.visibility_state() == web_sys::VisibilityState::Visible);
             if visible {
                 refresh.update(|n| *n += 1);
             }
@@ -139,7 +174,13 @@ pub fn FlagsMatrix() -> impl IntoView {
         }
     });
 
-    let envs = Memo::new(move |_| matrix.with(|m| m.as_ref().map(|m| m.environments.clone()).unwrap_or_default()));
+    let envs = Memo::new(move |_| {
+        matrix.with(|m| {
+            m.as_ref()
+                .map(|m| m.environments.clone())
+                .unwrap_or_default()
+        })
+    });
     let groups = Memo::new(move |_| {
         let mut out: Vec<(String, usize)> = vec![];
         for e in envs.get() {
@@ -183,7 +224,15 @@ pub fn FlagsMatrix() -> impl IntoView {
             m.features
                 .iter()
                 .filter(|f| {
-                    if !ql.is_empty() && !f.name.contains(&ql) && !f.description.clone().unwrap_or_default().to_lowercase().contains(&ql) {
+                    if !ql.is_empty()
+                        && !f.name.contains(&ql)
+                        && !f
+                            .description
+                            .clone()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .contains(&ql)
+                    {
                         return false;
                     }
                     let fk = match f.value_kind.as_str() {
@@ -211,7 +260,10 @@ pub fn FlagsMatrix() -> impl IntoView {
                         return false;
                     }
                     if full {
-                        let all_on = f.cells.values().all(|c| c.enabled && (f.value_kind != "percent" || c.value.as_i64() == Some(100)));
+                        let all_on = f.cells.values().all(|c| {
+                            c.enabled
+                                && (f.value_kind != "percent" || c.value.as_i64() == Some(100))
+                        });
                         if !all_on {
                             return false;
                         }
@@ -222,7 +274,8 @@ pub fn FlagsMatrix() -> impl IntoView {
                 .collect::<Vec<_>>()
         })
     });
-    let total = Memo::new(move |_| matrix.with(|m| m.as_ref().map(|m| m.features.len()).unwrap_or(0)));
+    let total =
+        Memo::new(move |_| matrix.with(|m| m.as_ref().map(|m| m.features.len()).unwrap_or(0)));
 
     // ── change flow ──
     let pending: RwSignal<Option<CellKey>> = RwSignal::new(None);
@@ -232,57 +285,83 @@ pub fn FlagsMatrix() -> impl IntoView {
     let saving = RwSignal::new(false);
     let also_linked = RwSignal::new(true);
 
-    let env_meta = move |slug: &str| envs.with_untracked(|es| es.iter().find(|e| e.slug == slug).cloned());
-    let project_name = move |slug: &str| s.project(slug).map(|p| p.name).unwrap_or_else(|| slug.to_string());
+    let env_meta =
+        move |slug: &str| envs.with_untracked(|es| es.iter().find(|e| e.slug == slug).cloned());
+    let project_name = move |slug: &str| {
+        s.project(slug)
+            .map(|p| p.name)
+            .unwrap_or_else(|| slug.to_string())
+    };
 
-    let apply_single = move |feature: String, env: String, to: bool, version: i64, comment: Option<String>| {
-        let p = project.get_untracked();
-        let key = (feature.clone(), env.clone());
-        let sig = cells.with_value(|m| m.get(&key).copied());
-        let protected = env_meta(&env).is_some_and(|e| e.protected);
-        if let (Some(sig), false) = (sig, protected) {
-            sig.update(|c| c.enabled = to); // optimistic (non-protected only)
-        }
-        pending.set(Some(key.clone()));
-        leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}", api::enc(&p), api::enc(&feature), api::enc(&env));
-            let mut body = json!({"enabled": to});
-            if let Some(c) = comment {
-                body["comment"] = json!(c);
+    let apply_single =
+        move |feature: String, env: String, to: bool, version: i64, comment: Option<String>| {
+            let p = project.get_untracked();
+            let key = (feature.clone(), env.clone());
+            let sig = cells.with_value(|m| m.get(&key).copied());
+            let protected = env_meta(&env).is_some_and(|e| e.protected);
+            if let (Some(sig), false) = (sig, protected) {
+                sig.update(|c| c.enabled = to); // optimistic (non-protected only)
             }
-            let r = api::send::<FeatureState>(Method::Patch, &path, body, Some(version)).await;
-            pending.set(None);
-            match r {
-                Ok((st, resp)) => {
-                    if let Some(sig) = sig {
-                        sig.update(|c| {
-                            c.enabled = st.enabled;
-                            c.version = st.version;
-                        });
-                    }
-                    flash.update(|f| *f = (feature.clone(), f.1 + 1));
-                    t.undoable(format!("{feature} {} in {env}", if to { "enabled" } else { "disabled" }), resp.audit_group);
+            pending.set(Some(key.clone()));
+            leptos::task::spawn_local(async move {
+                let path = format!(
+                    "/projects/{}/features/{}/states/{}",
+                    api::enc(&p),
+                    api::enc(&feature),
+                    api::enc(&env)
+                );
+                let mut body = json!({"enabled": to});
+                if let Some(c) = comment {
+                    body["comment"] = json!(c);
                 }
-                Err(e) => {
-                    if let (Some(sig), ApiError::VersionMismatch { current: Some(cur), .. }) = (sig, &e) {
-                        if let Ok(st) = serde_json::from_value::<FeatureState>(cur.clone()) {
+                let r = api::send::<FeatureState>(Method::Patch, &path, body, Some(version)).await;
+                pending.set(None);
+                match r {
+                    Ok((st, resp)) => {
+                        if let Some(sig) = sig {
                             sig.update(|c| {
                                 c.enabled = st.enabled;
                                 c.version = st.version;
-                                c.value = st.value.clone();
                             });
                         }
-                    } else if let Some(sig) = sig {
-                        sig.update(|c| c.enabled = !to);
+                        flash.update(|f| *f = (feature.clone(), f.1 + 1));
+                        t.undoable(
+                            format!(
+                                "{feature} {} in {env}",
+                                if to { "enabled" } else { "disabled" }
+                            ),
+                            resp.audit_group,
+                        );
                     }
-                    t.error(&e);
+                    Err(e) => {
+                        if let (
+                            Some(sig),
+                            ApiError::VersionMismatch {
+                                current: Some(cur), ..
+                            },
+                        ) = (sig, &e)
+                        {
+                            if let Ok(st) = serde_json::from_value::<FeatureState>(cur.clone()) {
+                                sig.update(|c| {
+                                    c.enabled = st.enabled;
+                                    c.version = st.version;
+                                    c.value = st.value.clone();
+                                });
+                            }
+                        } else if let Some(sig) = sig {
+                            sig.update(|c| c.enabled = !to);
+                        }
+                        t.error(&e);
+                    }
                 }
-            }
-        });
-    };
+            });
+        };
 
     let on_toggle = move |feature: String, env: String, to: bool, shift: bool| {
-        let Some(sig) = cells.with_value(|m| m.get(&(feature.clone(), env.clone())).copied()) else { return };
+        let Some(sig) = cells.with_value(|m| m.get(&(feature.clone(), env.clone())).copied())
+        else {
+            return;
+        };
         let cell = sig.get_untracked();
         let meta = env_meta(&env).unwrap_or_default();
         let p = project.get_untracked();
@@ -299,7 +378,10 @@ pub fn FlagsMatrix() -> impl IntoView {
         };
         if shift {
             selection.update(|sel| {
-                if let Some(i) = sel.iter().position(|o| o.feature == op.feature && o.env == op.env) {
+                if let Some(i) = sel
+                    .iter()
+                    .position(|o| o.feature == op.feature && o.env == op.env)
+                {
                     sel.remove(i);
                 } else {
                     sel.push(op);
@@ -313,22 +395,25 @@ pub fn FlagsMatrix() -> impl IntoView {
             // Offer the same change for the same-name flag in other projects' protected environments.
             linked.with_untracked(|l| {
                 for (proj, mx) in l {
-                    let Some(f) = mx.features.iter().find(|f| f.name == feature) else { continue };
+                    let Some(f) = mx.features.iter().find(|f| f.name == feature) else {
+                        continue;
+                    };
                     for e in mx.environments.iter().filter(|e| e.protected) {
                         if let Some(c) = f.cells.get(&e.slug)
-                            && c.enabled != to {
-                                ops.push(Op {
-                                    project: proj.clone(),
-                                    project_name: project_name(proj),
-                                    feature: feature.clone(),
-                                    env: e.slug.clone(),
-                                    env_name: e.name.clone(),
-                                    protected: true,
-                                    from: c.enabled,
-                                    to,
-                                    version: c.version,
-                                });
-                            }
+                            && c.enabled != to
+                        {
+                            ops.push(Op {
+                                project: proj.clone(),
+                                project_name: project_name(proj),
+                                feature: feature.clone(),
+                                env: e.slug.clone(),
+                                env_name: e.name.clone(),
+                                protected: true,
+                                from: c.enabled,
+                                to,
+                                version: c.version,
+                            });
+                        }
                     }
                 }
             });
@@ -345,10 +430,16 @@ pub fn FlagsMatrix() -> impl IntoView {
     });
 
     let confirm = move || {
-        let Some(ops) = ask.get_untracked() else { return };
+        let Some(ops) = ask.get_untracked() else {
+            return;
+        };
         let c = comment.get_untracked();
         util::storage_set("vexil.last_comment", &c);
-        let chosen: Vec<Op> = if also_linked.get_untracked() || ops.len() == 1 { ops.clone() } else { ops[..1].to_vec() };
+        let chosen: Vec<Op> = if also_linked.get_untracked() || ops.len() == 1 {
+            ops.clone()
+        } else {
+            ops[..1].to_vec()
+        };
         if chosen.len() == 1 && chosen[0].project == project.get_untracked() {
             let o = chosen[0].clone();
             ask.set(None);
@@ -370,7 +461,12 @@ pub fn FlagsMatrix() -> impl IntoView {
                     selection.set(vec![]);
                     let envs: Vec<String> = chosen.iter().map(|o| o.env_name.clone()).collect();
                     t.undoable(
-                        format!("{} {} in {}", chosen[0].feature, if chosen[0].to { "enabled" } else { "disabled" }, crate::state::join_human(&envs)),
+                        format!(
+                            "{} {} in {}",
+                            chosen[0].feature,
+                            if chosen[0].to { "enabled" } else { "disabled" },
+                            crate::state::join_human(&envs)
+                        ),
                         res.group_id,
                     );
                     refresh.update(|n| *n += 1);
@@ -410,7 +506,8 @@ pub fn FlagsMatrix() -> impl IntoView {
         ask.with(|a| match a {
             Some(ops) => {
                 let n = if also_linked.get() { ops.len() } else { 1 };
-                let projects: std::collections::BTreeSet<&String> = ops.iter().take(n).map(|o| &o.project).collect();
+                let projects: std::collections::BTreeSet<&String> =
+                    ops.iter().take(n).map(|o| &o.project).collect();
                 let prot = ops.iter().take(n).any(|o| o.protected);
                 match (projects.len(), prot) {
                     (1, true) if n == 1 => format!("{} · protected", ops[0].env),
@@ -423,16 +520,31 @@ pub fn FlagsMatrix() -> impl IntoView {
             None => String::new(),
         })
     });
-    let needs_comment = Memo::new(move |_| ask.with(|a| a.as_ref().is_some_and(|ops| ops.iter().any(|o| o.protected))));
-    let no_comment = Signal::derive(move || needs_comment.get() && comment.with(|c| c.trim().len() < 3));
+    let needs_comment = Memo::new(move |_| {
+        ask.with(|a| {
+            a.as_ref()
+                .is_some_and(|ops| ops.iter().any(|o| o.protected))
+        })
+    });
+    let no_comment =
+        Signal::derive(move || needs_comment.get() && comment.with(|c| c.trim().len() < 3));
 
     let can_create = Memo::new(move |_| {
         let _ = s.perms.get();
         s.can_project(&project.get(), "feature.create")
     });
     let owners_opts = Signal::derive(move || {
-        let mut v = vec![("anyone".to_string(), "Owner: anyone".to_string()), ("me".into(), "Owner: me".into())];
-        v.extend(s.members.get().into_iter().filter(|m| m.kind == "human").map(|m| (m.id.to_string(), m.name)));
+        let mut v = vec![
+            ("anyone".to_string(), "Owner: anyone".to_string()),
+            ("me".into(), "Owner: me".into()),
+        ];
+        v.extend(
+            s.members
+                .get()
+                .into_iter()
+                .filter(|m| m.kind == "human")
+                .map(|m| (m.id.to_string(), m.name)),
+        );
         v
     });
 
@@ -505,7 +617,7 @@ pub fn FlagsMatrix() -> impl IntoView {
             </Show>
             <p class="vx-p ln-muted">
                 "Off-state values are kept, so a flag comes back with the value it had. "
-                <span class="vx-ov">"+2 seg"</span>" segment overrides · "<span class="vx-ov">"3 id"</span>" identity overrides. Shift+click switches to change several cells at once."
+                "Chips in a cell: "<span class="vx-ov">"+N seg"</span>" = segment overrides, "<span class="vx-ov">"N id"</span>" = identity overrides. Shift+click switches to change several cells at once."
             </p>
         </div>
 
@@ -586,13 +698,20 @@ pub fn FlagsMatrix() -> impl IntoView {
 }
 
 fn group_title(g: &str) -> String {
-    g.split('-').map(util::role_title).collect::<Vec<_>>().join(" ")
+    g.split('-')
+        .map(util::role_title)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[component]
 fn OpsTable(ops: Vec<Op>, show_all: Signal<bool>) -> impl IntoView {
     let one_flag = ops.iter().all(|o| o.feature == ops[0].feature);
-    let cols = if one_flag { "grid-template-columns: 1fr 1fr 96px;" } else { "grid-template-columns: 1fr 1fr 1fr 96px;" };
+    let cols = if one_flag {
+        "grid-template-columns: 1fr 1fr 96px;"
+    } else {
+        "grid-template-columns: 1fr 1fr 1fr 96px;"
+    };
     view! {
         <div class="vx-sheet" role="table" aria-label="Changes">
             <div class="vx-tr" role="row" style=cols>
@@ -641,13 +760,19 @@ fn MatrixRow(
     let owner_id = f.owners.first().copied();
     let owner = Signal::derive(move || {
         let _ = s.members.get();
-        owner_id.map(|id| s.member_name(id)).unwrap_or_else(|| "—".into())
+        owner_id
+            .map(|id| s.member_name(id))
+            .unwrap_or_else(|| "—".into())
     });
     let n1 = name.clone();
     let row_class = move || {
         let (fl, tick) = flash.get();
         if fl == n1 && tick > 0 {
-            if tick % 2 == 1 { "vx-tr vx-matrix ln-flagrow is-flash" } else { "vx-tr vx-matrix ln-flagrow is-flash-alt" }
+            if tick % 2 == 1 {
+                "vx-tr vx-matrix ln-flagrow is-flash"
+            } else {
+                "vx-tr vx-matrix ln-flagrow is-flash-alt"
+            }
         } else {
             "vx-tr vx-matrix ln-flagrow"
         }
@@ -655,7 +780,11 @@ fn MatrixRow(
     let n2 = name.clone();
     let other_projects = move || {
         let p = project.get();
-        linked.with(|l| l.get(&n2).map(|v| v.iter().filter(|x| **x != p).cloned().collect::<Vec<_>>()).unwrap_or_default())
+        linked.with(|l| {
+            l.get(&n2)
+                .map(|v| v.iter().filter(|x| **x != p).cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
     };
     let href = format!("/p/{}/flags/{}", project.get_untracked(), api::enc(&name));
     view! {

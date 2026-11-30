@@ -220,3 +220,49 @@ pub fn decode_identifier(s: &str) -> String {
         .decode_utf8_lossy()
         .into_owned()
 }
+
+/// Access log + metrics for the admin listener: method, route *template* (never the concrete
+/// path, which may hold identifiers), status and latency. No bodies, headers or PII.
+/// Installed with `route_layer`, so `MatchedPath` is set; unmatched paths are logged by the
+/// 404 fallback.
+pub async fn access_log(req: Request, next: axum::middleware::Next) -> Response {
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "unmatched".to_string(), |m| m.as_str().to_string());
+    let method = req.method().as_str().to_string();
+    let started = std::time::Instant::now();
+    let res = next.run(req).await;
+    let status = res.status().as_u16();
+    let elapsed = started.elapsed().as_secs_f64();
+    let class = match status {
+        100..=199 => "1xx",
+        200..=299 => "2xx",
+        300..=399 => "3xx",
+        400..=499 => "4xx",
+        _ => "5xx",
+    };
+    metrics::counter!("vexil_http_requests_total", "listener" => "admin", "route" => route.clone(), "method" => method.clone(), "status_class" => class).increment(1);
+    metrics::histogram!("vexil_http_request_duration_seconds", "listener" => "admin", "route" => route.clone()).record(elapsed);
+    let latency_ms = elapsed * 1000.0;
+    if status >= 500 {
+        tracing::warn!(
+            listener = "admin",
+            route,
+            method,
+            status,
+            latency_ms,
+            "request failed"
+        );
+    } else {
+        tracing::info!(
+            listener = "admin",
+            route,
+            method,
+            status,
+            latency_ms,
+            "request"
+        );
+    }
+    res
+}

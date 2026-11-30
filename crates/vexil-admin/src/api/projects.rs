@@ -681,11 +681,15 @@ pub async fn get_keys(
     )
     .await?;
     tx.commit().await?;
-    Ok(json_etag(
-        StatusCode::OK,
-        &keys_json(&auth, &p, &e),
-        e.version,
-    ))
+    let mut body = keys_json(&auth, &p, &e);
+    body["runtime_url"] = json!(
+        state
+            .cfg
+            .runtime_public_url
+            .as_deref()
+            .map(|u| format!("{}/api/v1/", u.trim_end_matches('/')))
+    );
+    Ok(json_etag(StatusCode::OK, &body, e.version))
 }
 
 #[derive(Deserialize)]

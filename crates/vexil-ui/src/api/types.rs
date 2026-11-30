@@ -212,6 +212,9 @@ pub struct EnvironmentKeys {
     pub previous_client_key_expires_at: Option<String>,
     #[serde(default)]
     pub server_key: Option<ServerKeyMeta>,
+    /// SDK `api` URL of the runtime (VEXIL_PUBLIC_RUNTIME_URL); `None` when not configured.
+    #[serde(default)]
+    pub runtime_url: Option<String>,
     /// Only in the rotate response, shown once.
     #[serde(default)]
     pub server_key_secret: Option<String>,

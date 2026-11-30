@@ -107,6 +107,16 @@ pub async fn list(
     .bind(p.id)
     .fetch_all(&mut *conn)
     .await?;
+    // All overrides of the project's segments in one query (Segment.used_by, openapi).
+    let uses = sqlx::query(
+        "SELECT so.segment_id, f.name AS feature, e.slug AS environment, so.priority
+           FROM segment_override so
+           JOIN environment e ON e.id = so.environment_id JOIN feature f ON f.id = so.feature_id
+          WHERE e.project_id = $1 ORDER BY f.name, e.slug",
+    )
+    .bind(p.id)
+    .fetch_all(&mut *conn)
+    .await?;
     let items: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -118,9 +128,19 @@ pub async fn list(
                 updated_at: r.get("updated_at"),
                 version: r.get("version"),
             };
-            let mut j = seg_json(&p, &s, None);
+            let used: Vec<Value> = uses
+                .iter()
+                .filter(|u| u.get::<i64, _>("segment_id") == s.id)
+                .map(|u| {
+                    json!({
+                        "feature": u.get::<String, _>("feature"),
+                        "environment": u.get::<String, _>("environment"),
+                        "priority": u.get::<i32, _>("priority"),
+                    })
+                })
+                .collect();
+            let mut j = seg_json(&p, &s, Some(Value::Array(used)));
             j["used_by_count"] = json!(r.get::<i64, _>("used"));
-            j.as_object_mut().map(|o| o.remove("used_by"));
             j
         })
         .collect();

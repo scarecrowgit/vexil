@@ -1,8 +1,8 @@
 use crate::ds::{Icon, ToastRegion};
 use crate::pages::*;
-use crate::state::{session, SessionCtx, Toasts};
+use crate::state::{SessionCtx, Toasts, session};
 use leptos::prelude::*;
-use leptos_router::components::{Outlet, ParentRoute, Route, Router, Routes, A};
+use leptos_router::components::{A, Outlet, ParentRoute, Route, Router, Routes};
 use leptos_router::hooks::{use_location, use_navigate};
 use leptos_router::path;
 
@@ -49,9 +49,10 @@ pub fn current_project() -> Memo<String> {
         let path = loc.pathname.get();
         let mut parts = path.trim_start_matches('/').split('/');
         if parts.next() == Some("p")
-            && let Some(p) = parts.next() {
-                return p.to_string();
-            }
+            && let Some(p) = parts.next()
+        {
+            return p.to_string();
+        }
         crate::util::storage_get("vexil.project")
             .filter(|p| s.projects.with(|ps| ps.iter().any(|x| &x.slug == p)))
             .or_else(|| s.projects.with(|ps| ps.first().map(|p| p.slug.clone())))
@@ -67,7 +68,10 @@ fn AuthedShell() -> impl IntoView {
     Effect::new(move |_| {
         if s.checked.get() && s.me.with(Option::is_none) {
             let next = loc.pathname.get_untracked();
-            navigate(&format!("/login?next={}", crate::api::enc(&next)), Default::default());
+            navigate(
+                &format!("/login?next={}", crate::api::enc(&next)),
+                Default::default(),
+            );
         }
     });
     view! {
@@ -102,7 +106,12 @@ fn SideMenu() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            if let Ok(r) = crate::api::get::<crate::api::types::StaleReport>(&format!("/projects/{}/reports/stale?days=30", crate::api::enc(&p))).await {
+            if let Ok(r) = crate::api::get::<crate::api::types::StaleReport>(&format!(
+                "/projects/{}/reports/stale?days=30",
+                crate::api::enc(&p)
+            ))
+            .await
+            {
                 s.stale_count.set(Some(r.items.len()));
             }
         });
@@ -113,9 +122,12 @@ fn SideMenu() -> impl IntoView {
     Effect::new(move |prev: Option<String>| {
         let v = sel.get();
         if let Some(prev) = prev
-            && !v.is_empty() && v != prev && v != project.get_untracked() {
-                nav2(&format!("/p/{v}/flags"), Default::default());
-            }
+            && !v.is_empty()
+            && v != prev
+            && v != project.get_untracked()
+        {
+            nav2(&format!("/p/{v}/flags"), Default::default());
+        }
         v
     });
     let active = move |key: &'static str| {
@@ -145,7 +157,13 @@ fn SideMenu() -> impl IntoView {
             r => format!("{} · {}", crate::util::role_title(r), pname),
         }
     };
-    let projects = Signal::derive(move || s.projects.get().into_iter().map(|p| (p.slug, p.name)).collect::<Vec<_>>());
+    let projects = Signal::derive(move || {
+        s.projects
+            .get()
+            .into_iter()
+            .map(|p| (p.slug, p.name))
+            .collect::<Vec<_>>()
+    });
     view! {
         <nav aria-label="Main" style="width: 100%; min-height: 100vh; box-sizing: border-box; padding: 24px 16px; display: flex; flex-direction: column; gap: 24px; font-family: var(--font-sans); color: var(--ink);">
             <A href="/" attr:style="display: flex; align-items: center; gap: 10px; padding: 0 12px; text-decoration: none; color: var(--ink);">

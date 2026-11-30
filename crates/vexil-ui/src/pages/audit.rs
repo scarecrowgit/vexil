@@ -1,6 +1,6 @@
 //! Audit log (board "Audit log"). Project scope at /p/:project/audit, org scope at /org/audit.
 
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::pages::flag_page::{describe, diff_lines};
 use crate::state::{session, toasts};
@@ -17,7 +17,11 @@ pub fn AuditLog() -> impl IntoView {
     let t = toasts();
 
     let actor = RwSignal::new("all".to_string());
-    let feature = RwSignal::new(query.with_untracked(|q| q.get("feature")).unwrap_or_default());
+    let feature = RwSignal::new(
+        query
+            .with_untracked(|q| q.get("feature"))
+            .unwrap_or_default(),
+    );
     let env = RwSignal::new(String::new());
     let period = RwSignal::new("7d".to_string());
     let items = RwSignal::new(Vec::<AuditEvent>::new());
@@ -59,7 +63,15 @@ pub fn AuditLog() -> impl IntoView {
         format!("/audit?{}", q.join("&"))
     };
     Effect::new(move |_| {
-        let _ = (actor.get(), feature.get(), env.get(), period.get(), project.get(), refresh.get(), t.reverted.get());
+        let _ = (
+            actor.get(),
+            feature.get(),
+            env.get(),
+            period.get(),
+            project.get(),
+            refresh.get(),
+            t.reverted.get(),
+        );
         let url = build(None);
         loading.set(true);
         leptos::task::spawn_local(async move {
@@ -83,25 +95,49 @@ pub fn AuditLog() -> impl IntoView {
         });
     });
     let export = Callback::new(move |_| {
-        let nd: String = items.with_untracked(|v| v.iter().map(|e| serde_json::to_string(e).unwrap_or_default() + "\n").collect());
+        let nd: String = items.with_untracked(|v| {
+            v.iter()
+                .map(|e| serde_json::to_string(e).unwrap_or_default() + "\n")
+                .collect()
+        });
         download("vexil-audit.ndjson", &nd);
     });
 
     let protected_envs = Memo::new(move |_| {
-        s.projects.with(|ps| ps.iter().flat_map(|p| p.environments.iter().filter(|e| e.protected).map(|e| e.slug.clone())).collect::<Vec<_>>())
+        s.projects.with(|ps| {
+            ps.iter()
+                .flat_map(|p| {
+                    p.environments
+                        .iter()
+                        .filter(|e| e.protected)
+                        .map(|e| e.slug.clone())
+                })
+                .collect::<Vec<_>>()
+        })
     });
     let stats = Memo::new(move |_| {
         items.with(|v| {
             let ui = v.iter().filter(|e| e.actor.kind == "user").count();
             let tok = v.iter().filter(|e| e.actor.kind == "token").count();
-            let prot = v.iter().filter(|e| e.object.environment.as_ref().is_some_and(|x| protected_envs.with(|p| p.contains(x)))).count();
+            let prot = v
+                .iter()
+                .filter(|e| {
+                    e.object
+                        .environment
+                        .as_ref()
+                        .is_some_and(|x| protected_envs.with(|p| p.contains(x)))
+                })
+                .count();
             (v.len(), ui, tok, prot)
         })
     });
     let env_opts = Signal::derive(move || {
         let mut v = vec![(String::new(), "Any".to_string())];
         let ps = s.projects.get();
-        for p in ps.iter().filter(|p| project.get().is_none_or(|x| x == p.slug)) {
+        for p in ps
+            .iter()
+            .filter(|p| project.get().is_none_or(|x| x == p.slug))
+        {
             for e in &p.environments {
                 if !v.iter().any(|x| x.0 == e.slug) {
                     v.push((e.slug.clone(), e.slug.clone()));
@@ -112,7 +148,14 @@ pub fn AuditLog() -> impl IntoView {
     });
     let revert = move |ev: AuditEvent| {
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, &format!("/audit/{}/revert", ev.id), Some(serde_json::json!({"comment": format!("Revert of #{}", ev.id)})), None).await {
+            match api::write(
+                Method::Post,
+                &format!("/audit/{}/revert", ev.id),
+                Some(serde_json::json!({"comment": format!("Revert of #{}", ev.id)})),
+                None,
+            )
+            .await
+            {
                 Ok(r) => {
                     t.undoable(format!("Reverted #{}", ev.id), r.audit_group);
                     refresh.update(|n| *n += 1);
@@ -209,9 +252,17 @@ pub fn download(name: &str, text: &str) {
     let parts = js_sys::Array::of1(&text.into());
     let opts = web_sys::BlobPropertyBag::new();
     opts.set_type("application/x-ndjson");
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts) else { return };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
-    if let Some(a) = util::window().document().and_then(|d| d.create_element("a").ok()).and_then(|e| e.dyn_into::<web_sys::HtmlAnchorElement>().ok()) {
+    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts) else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return;
+    };
+    if let Some(a) = util::window()
+        .document()
+        .and_then(|d| d.create_element("a").ok())
+        .and_then(|e| e.dyn_into::<web_sys::HtmlAnchorElement>().ok())
+    {
         a.set_href(&url);
         a.set_download(name);
         a.click();

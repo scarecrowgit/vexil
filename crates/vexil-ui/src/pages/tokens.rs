@@ -1,6 +1,6 @@
 //! API tokens and service accounts (boards "API tokens", "API tokens as Editor").
 
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::{join_human, session, toasts};
 use crate::util;
@@ -32,34 +32,52 @@ pub fn Tokens() -> impl IntoView {
     let making = RwSignal::new(false);
     let secret = RwSignal::new(None::<String>);
 
-    Effect::new(move |_| kind.set(if can_service.get() { "service".into() } else { "personal".into() }));
+    Effect::new(move |_| {
+        kind.set(if can_service.get() {
+            "service".into()
+        } else {
+            "personal".into()
+        })
+    });
     Effect::new(move |_| {
         if proj.with(String::is_empty)
-            && let Some(p) = s.projects.with(|p| p.first().map(|x| x.slug.clone())) {
-                proj.set(p);
-            }
+            && let Some(p) = s.projects.with(|p| p.first().map(|x| x.slug.clone()))
+        {
+            proj.set(p);
+        }
     });
     Effect::new(move |_| {
         let _ = refresh.get();
         let svc = can_service.get();
         leptos::task::spawn_local(async move {
-            if let Ok(pg) = api::get::<Page<Token>>(if svc { "/tokens?kind=service" } else { "/tokens" }).await {
+            if let Ok(pg) = api::get::<Page<Token>>(if svc {
+                "/tokens?kind=service"
+            } else {
+                "/tokens"
+            })
+            .await
+            {
                 tokens.set(pg.items);
             }
-            if svc
-                && let Ok(pg) = api::get::<Page<ServiceAccount>>("/service-accounts").await {
-                    if owner.with_untracked(String::is_empty)
-                        && let Some(a) = pg.items.first() {
-                            owner.set(a.id.to_string());
-                        }
-                    accounts.set(pg.items);
+            if svc && let Ok(pg) = api::get::<Page<ServiceAccount>>("/service-accounts").await {
+                if owner.with_untracked(String::is_empty)
+                    && let Some(a) = pg.items.first()
+                {
+                    owner.set(a.id.to_string());
                 }
+                accounts.set(pg.items);
+            }
         });
     });
 
     // The cap preview: which of the chosen environments can the creator not write to?
     let chosen_envs = Memo::new(move |_| {
-        let ps: Vec<Project> = s.projects.get().into_iter().filter(|p| proj.get() == "all" || p.slug == proj.get()).collect();
+        let ps: Vec<Project> = s
+            .projects
+            .get()
+            .into_iter()
+            .filter(|p| proj.get() == "all" || p.slug == proj.get())
+            .collect();
         let mode = envsel.get();
         ps.into_iter()
             .flat_map(|p| {
@@ -80,20 +98,35 @@ pub fn Tokens() -> impl IntoView {
         if access.get() != "write" {
             return (vec![], vec![]);
         }
-        chosen_envs.get().into_iter().partition::<Vec<_>, _>(|(p, e)| s.can_env(p, e, "state.toggle"))
+        chosen_envs
+            .get()
+            .into_iter()
+            .partition::<Vec<_>, _>(|(p, e)| s.can_env(p, e, "state.toggle"))
     });
     let cap_msg = Signal::derive(move || {
         let (ok, no) = capped.get();
         if no.is_empty() {
             return None;
         }
-        let role = no.first().map(|(p, e)| s.env_role(p, e)).unwrap_or_default();
+        let role = no
+            .first()
+            .map(|(p, e)| s.env_role(p, e))
+            .unwrap_or_default();
         let noe: Vec<String> = no.iter().map(|x| x.1.clone()).collect();
         let oke: Vec<String> = ok.iter().map(|x| x.1.clone()).collect();
         Some(if oke.is_empty() {
-            format!("You're {} on {}, so this token can't write there. Choose Read only.", util::role_title(&role), join_human(&noe))
+            format!(
+                "You're {} on {}, so this token can't write there. Choose Read only.",
+                util::role_title(&role),
+                join_human(&noe)
+            )
         } else {
-            format!("You're {} on {}, so this token can't write there. It will write to {} only.", util::role_title(&role), join_human(&noe), join_human(&oke))
+            format!(
+                "You're {} on {}, so this token can't write there. It will write to {} only.",
+                util::role_title(&role),
+                join_human(&noe),
+                join_human(&oke)
+            )
         })
     });
 
@@ -103,10 +136,22 @@ pub fn Tokens() -> impl IntoView {
         let environments = if all_envs {
             serde_json::Value::Null
         } else {
-            let list: Vec<(String, String)> = if access.get_untracked() == "write" { ok } else { chosen_envs.get_untracked() };
-            json!(list.into_iter().map(|(p, e)| json!({"project": p, "environment": e})).collect::<Vec<_>>())
+            let list: Vec<(String, String)> = if access.get_untracked() == "write" {
+                ok
+            } else {
+                chosen_envs.get_untracked()
+            };
+            json!(
+                list.into_iter()
+                    .map(|(p, e)| json!({"project": p, "environment": e}))
+                    .collect::<Vec<_>>()
+            )
         };
-        let projects = if proj.get_untracked() == "all" { serde_json::Value::Null } else { json!([proj.get_untracked()]) };
+        let projects = if proj.get_untracked() == "all" {
+            serde_json::Value::Null
+        } else {
+            json!([proj.get_untracked()])
+        };
         let mut body = json!({
             "name": name.get_untracked(),
             "kind": kind.get_untracked(),
@@ -120,7 +165,14 @@ pub fn Tokens() -> impl IntoView {
             if svc {
                 let mut owner_id = owner.get_untracked().parse::<i64>().ok();
                 if !account_name.trim().is_empty() {
-                    match api::send::<ServiceAccount>(Method::Post, "/service-accounts", json!({"name": account_name.trim(), "org_role": "member"}), None).await {
+                    match api::send::<ServiceAccount>(
+                        Method::Post,
+                        "/service-accounts",
+                        json!({"name": account_name.trim(), "org_role": "member"}),
+                        None,
+                    )
+                    .await
+                    {
                         Ok((a, _)) => owner_id = Some(a.id),
                         Err(e) => {
                             t.error(&e);
@@ -147,7 +199,10 @@ pub fn Tokens() -> impl IntoView {
         leptos::task::spawn_local(async move {
             match api::write(Method::Delete, &format!("/tokens/{}", tok.id), None, None).await {
                 Ok(_) => {
-                    t.info(format!("{} revoked. Requests with it now get 401.", tok.name));
+                    t.info(format!(
+                        "{} revoked. Requests with it now get 401.",
+                        tok.name
+                    ));
                     flash.update(|f| *f = (tok.id, f.1 + 1));
                     refresh.update(|n| *n += 1);
                 }
@@ -156,15 +211,32 @@ pub fn Tokens() -> impl IntoView {
         });
     };
 
-    let grid = "grid-template-columns: minmax(170px, 1.4fr) 1.3fr 76px 84px 104px 84px; min-width: 700px;";
+    let grid =
+        "grid-template-columns: minmax(170px, 1.4fr) 1.3fr 76px 84px 104px 84px; min-width: 700px;";
     let project_opts = Signal::derive(move || {
-        let mut v: Vec<(String, String)> = s.projects.get().into_iter().map(|p| (p.slug, p.name)).collect();
+        let mut v: Vec<(String, String)> = s
+            .projects
+            .get()
+            .into_iter()
+            .map(|p| (p.slug, p.name))
+            .collect();
         if v.len() > 1 {
             v.push(("all".into(), "All projects".into()));
         }
         v
     });
-    let account_opts = Signal::derive(move || accounts.get().into_iter().map(|a| (a.id.to_string(), format!("{} · {} tokens", a.name, a.tokens_count))).collect::<Vec<_>>());
+    let account_opts = Signal::derive(move || {
+        accounts
+            .get()
+            .into_iter()
+            .map(|a| {
+                (
+                    a.id.to_string(),
+                    format!("{} · {} tokens", a.name, a.tokens_count),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
 
     view! {
         <div class="vx-col g8" style="max-width: 760px;">
@@ -248,7 +320,20 @@ pub fn Tokens() -> impl IntoView {
 }
 
 fn scope_text(sc: &TokenScope) -> String {
-    let projects = sc.projects.as_ref().map(|p| p.join(", ")).unwrap_or_else(|| "all projects".into());
-    let envs = sc.environments.as_ref().map(|e| e.iter().map(|x| x.environment.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "all envs".into());
+    let projects = sc
+        .projects
+        .as_ref()
+        .map(|p| p.join(", "))
+        .unwrap_or_else(|| "all projects".into());
+    let envs = sc
+        .environments
+        .as_ref()
+        .map(|e| {
+            e.iter()
+                .map(|x| x.environment.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "all envs".into());
     format!("{projects} · {envs} · ≤ {}", sc.max_role)
 }

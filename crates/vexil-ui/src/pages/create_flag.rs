@@ -1,12 +1,12 @@
 //! Create flag (boards "Create flag", "Create flag as Toggler").
 
 use super::project_param;
-use crate::api::{self, types::*, ApiError, Method};
+use crate::api::{self, ApiError, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
 use leptos::prelude::*;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 #[component]
 pub fn CreateFlag() -> impl IntoView {
@@ -49,7 +49,12 @@ pub fn CreateFlag() -> impl IntoView {
                 if slug != p && slug != "admin" {
                     continue;
                 }
-                if let Ok(m) = api::get::<Matrix>(&format!("/projects/{}/matrix?archived=all", api::enc(&slug))).await {
+                if let Ok(m) = api::get::<Matrix>(&format!(
+                    "/projects/{}/matrix?archived=all",
+                    api::enc(&slug)
+                ))
+                .await
+                {
                     names.extend(m.features.into_iter().map(|f| f.name));
                 }
             }
@@ -59,7 +64,11 @@ pub fn CreateFlag() -> impl IntoView {
 
     let other = Memo::new(move |_| {
         let p = project.get();
-        s.projects.with(|ps| ps.iter().find(|x| x.slug != p && x.slug == "admin").map(|x| (x.slug.clone(), x.name.clone())))
+        s.projects.with(|ps| {
+            ps.iter()
+                .find(|x| x.slug != p && x.slug == "admin")
+                .map(|x| (x.slug.clone(), x.name.clone()))
+        })
     });
     let can_create = Memo::new(move |_| {
         let _ = s.perms.get();
@@ -67,9 +76,15 @@ pub fn CreateFlag() -> impl IntoView {
     });
     let can_other = Memo::new(move |_| {
         let _ = s.perms.get();
-        other.get().is_some_and(|(o, _)| s.can_project(&o, "feature.create"))
+        other
+            .get()
+            .is_some_and(|(o, _)| s.can_project(&o, "feature.create"))
     });
-    let project_name = move || s.project(&project.get()).map(|p| p.name).unwrap_or_default();
+    let project_name = move || {
+        s.project(&project.get())
+            .map(|p| p.name)
+            .unwrap_or_default()
+    };
     let role = move || util::role_title(&s.project_role(&project.get()));
 
     let fmt_ok = Memo::new(move |_| util::feature_name_ok(&key.get()));
@@ -81,23 +96,48 @@ pub fn CreateFlag() -> impl IntoView {
             None
         } else if !fmt_ok.get() {
             Some(match util::suggest_name(&k) {
-                Some(sg) => format!("Use lowercase letters, digits and underscores only. Try {sg}."),
+                Some(sg) => {
+                    format!("Use lowercase letters, digits and underscores only. Try {sg}.")
+                }
                 None => "Use lowercase letters, digits and underscores only.".into(),
             })
         } else if !unique.get() {
-            Some(format!("{} already has a flag with this key.", project_name()))
+            Some(format!(
+                "{} already has a flag with this key.",
+                project_name()
+            ))
         } else {
             None
         }
     });
     let schema_error = Signal::derive(move || {
-        (kind.get() == "json").then(|| serde_json::from_str::<Value>(&schema.get()).err().map(|e| format!("Not valid JSON: {e}"))).flatten()
+        (kind.get() == "json")
+            .then(|| {
+                serde_json::from_str::<Value>(&schema.get())
+                    .err()
+                    .map(|e| format!("Not valid JSON: {e}"))
+            })
+            .flatten()
     });
-    let invalid = Signal::derive(move || key.with(String::is_empty) || key_error.with(Option::is_some) || schema_error.with(Option::is_some) || !has_owner.get());
+    let invalid = Signal::derive(move || {
+        key.with(String::is_empty)
+            || key_error.with(Option::is_some)
+            || schema_error.with(Option::is_some)
+            || !has_owner.get()
+    });
 
-    let envs = Memo::new(move |_| s.project(&project.get()).map(|p| p.environments).unwrap_or_default());
+    let envs = Memo::new(move |_| {
+        s.project(&project.get())
+            .map(|p| p.environments)
+            .unwrap_or_default()
+    });
     let stage_label = Memo::new(move |_| {
-        let st: Vec<String> = envs.get().into_iter().filter(|e| !e.protected && e.slug != "dev" && e.slug != "development").map(|e| e.slug).collect();
+        let st: Vec<String> = envs
+            .get()
+            .into_iter()
+            .filter(|e| !e.protected && e.slug != "dev" && e.slug != "development")
+            .map(|e| e.slug)
+            .collect();
         format!("On in {}", st.join(", "))
     });
 
@@ -117,19 +157,35 @@ pub fn CreateFlag() -> impl IntoView {
         };
         let mut initial = Map::new();
         for e in envs.get_untracked() {
-            let on = !e.protected && if e.slug == "dev" || e.slug == "development" { on_dev.get_untracked() } else { on_stage.get_untracked() };
+            let on = !e.protected
+                && if e.slug == "dev" || e.slug == "development" {
+                    on_dev.get_untracked()
+                } else {
+                    on_stage.get_untracked()
+                };
             initial.insert(e.slug.clone(), json!({"enabled": on, "value": value}));
         }
-        let schema_v = (k == "json").then(|| serde_json::from_str::<Value>(&schema.get_untracked()).ok()).flatten();
+        let schema_v = (k == "json")
+            .then(|| serde_json::from_str::<Value>(&schema.get_untracked()).ok())
+            .flatten();
         let base = json!({
             "name": name, "description": description.get_untracked(), "owners": owners.get_untracked(),
             "value_kind": k, "value_schema": schema_v, "initial_states": initial,
         });
-        let linked = (also.get_untracked() && can_other.get_untracked()).then(|| other.get_untracked()).flatten();
+        let linked = (also.get_untracked() && can_other.get_untracked())
+            .then(|| other.get_untracked())
+            .flatten();
         saving.set(true);
         leptos::task::spawn_local(async move {
             let r: Result<(Option<String>, Vec<String>), ApiError> = match linked {
-                None => api::write(Method::Post, &format!("/projects/{}/features", api::enc(&p)), Some(base), None).await.map(|r| (r.audit_group, vec![p.clone()])),
+                None => api::write(
+                    Method::Post,
+                    &format!("/projects/{}/features", api::enc(&p)),
+                    Some(base),
+                    None,
+                )
+                .await
+                .map(|r| (r.audit_group, vec![p.clone()])),
                 Some((o, _)) => {
                     let mut op1 = base.clone();
                     op1["op"] = json!("create_feature");
@@ -138,9 +194,14 @@ pub fn CreateFlag() -> impl IntoView {
                     op2["op"] = json!("create_feature");
                     op2["project"] = json!(o);
                     op2["initial_states"] = json!({});
-                    api::send::<ChangeSetResult>(Method::Post, "/changes", json!({"ops": [op1, op2], "comment": "Created from the UI"}), None)
-                        .await
-                        .map(|(r, _)| (r.group_id, vec![p.clone(), o.clone()]))
+                    api::send::<ChangeSetResult>(
+                        Method::Post,
+                        "/changes",
+                        json!({"ops": [op1, op2], "comment": "Created from the UI"}),
+                        None,
+                    )
+                    .await
+                    .map(|(r, _)| (r.group_id, vec![p.clone(), o.clone()]))
                 }
             };
             saving.set(false);
@@ -156,7 +217,13 @@ pub fn CreateFlag() -> impl IntoView {
 
     let member_opts = Signal::derive(move || {
         let mut v = vec![(String::new(), "Add owner…".to_string())];
-        v.extend(s.members.get().into_iter().filter(|m| m.kind == "human" && !owners.with(|o| o.contains(&m.id))).map(|m| (m.id.to_string(), m.name)));
+        v.extend(
+            s.members
+                .get()
+                .into_iter()
+                .filter(|m| m.kind == "human" && !owners.with(|o| o.contains(&m.id)))
+                .map(|m| (m.id.to_string(), m.name)),
+        );
         v
     });
     Effect::new(move |_| {

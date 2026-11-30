@@ -53,15 +53,33 @@ pub struct Resp {
 pub enum ApiError {
     Unauthenticated,
     TotpRequired,
-    Forbidden { permission: Option<String>, detail: String },
+    Forbidden {
+        permission: Option<String>,
+        detail: String,
+    },
     NotFound,
-    VersionMismatch { current: Option<Value>, detail: String },
-    ApprovalRequired { detail: String },
-    Conflict { detail: String },
+    VersionMismatch {
+        current: Option<Value>,
+        detail: String,
+    },
+    ApprovalRequired {
+        detail: String,
+    },
+    Conflict {
+        detail: String,
+    },
     CommentRequired,
-    Invalid { detail: String, errors: Vec<(String, String)> },
-    RateLimited { detail: String },
-    Server { status: u16, detail: String },
+    Invalid {
+        detail: String,
+        errors: Vec<(String, String)>,
+    },
+    RateLimited {
+        detail: String,
+    },
+    Server {
+        status: u16,
+        detail: String,
+    },
     Network(String),
 }
 
@@ -76,22 +94,30 @@ impl ApiError {
                 None => non_empty(detail, "Not allowed."),
             },
             ApiError::NotFound => "Not found.".into(),
-            ApiError::VersionMismatch { detail, .. } => {
-                non_empty(detail, "Someone changed this in the meantime. Your change was not applied.")
-            }
-            ApiError::ApprovalRequired { detail } => {
-                non_empty(detail, "This environment needs approval: open a change request.")
-            }
+            ApiError::VersionMismatch { detail, .. } => non_empty(
+                detail,
+                "Someone changed this in the meantime. Your change was not applied.",
+            ),
+            ApiError::ApprovalRequired { detail } => non_empty(
+                detail,
+                "This environment needs approval: open a change request.",
+            ),
             ApiError::Conflict { detail } => non_empty(detail, "Conflict."),
             ApiError::CommentRequired => "A comment is required in protected environments.".into(),
             ApiError::Invalid { detail, errors } => {
                 if let Some((path, msg)) = errors.first() {
-                    if path.is_empty() { msg.clone() } else { format!("{path}: {msg}") }
+                    if path.is_empty() {
+                        msg.clone()
+                    } else {
+                        format!("{path}: {msg}")
+                    }
                 } else {
                     non_empty(detail, "Invalid input.")
                 }
             }
-            ApiError::RateLimited { detail } => non_empty(detail, "Too many requests. Try again shortly."),
+            ApiError::RateLimited { detail } => {
+                non_empty(detail, "Too many requests. Try again shortly.")
+            }
             ApiError::Server { status, detail } => format!("Server error {status}. {detail}"),
             ApiError::Network(e) => format!("Network error: {e}"),
         }
@@ -99,7 +125,11 @@ impl ApiError {
 }
 
 fn non_empty(s: &str, fallback: &str) -> String {
-    if s.is_empty() { fallback.to_string() } else { s.to_string() }
+    if s.is_empty() {
+        fallback.to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 /// Map a problem body to an error.
@@ -116,13 +146,19 @@ pub fn problem_to_error(status: u16, body: &Value) -> ApiError {
         401 if slug == "totp-required" => ApiError::TotpRequired,
         401 => ApiError::Unauthenticated,
         403 => ApiError::Forbidden {
-            permission: body.get("permission").and_then(Value::as_str).map(str::to_string),
+            permission: body
+                .get("permission")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             detail,
         },
         404 => ApiError::NotFound,
         409 if slug.contains("approval") => ApiError::ApprovalRequired { detail },
         409 => ApiError::Conflict { detail },
-        412 => ApiError::VersionMismatch { current: body.get("current").cloned(), detail },
+        412 => ApiError::VersionMismatch {
+            current: body.get("current").cloned(),
+            detail,
+        },
         422 if slug == "comment-required" => ApiError::CommentRequired,
         400 | 413 | 422 | 428 => ApiError::Invalid {
             detail,
@@ -133,8 +169,14 @@ pub fn problem_to_error(status: u16, body: &Value) -> ApiError {
                     a.iter()
                         .map(|e| {
                             (
-                                e.get("path").and_then(Value::as_str).unwrap_or_default().to_string(),
-                                e.get("message").and_then(Value::as_str).unwrap_or_default().to_string(),
+                                e.get("path")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                e.get("message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
                             )
                         })
                         .collect()
@@ -147,7 +189,12 @@ pub fn problem_to_error(status: u16, body: &Value) -> ApiError {
 }
 
 /// Low-level call. `path` is relative to [`BASE`] and may carry a query string.
-pub async fn call(method: Method, path: &str, body: Option<Value>, if_match: Option<i64>) -> Result<Resp, ApiError> {
+pub async fn call(
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    if_match: Option<i64>,
+) -> Result<Resp, ApiError> {
     #[cfg(feature = "mock")]
     {
         mock::handle(method, path, body, if_match).await
@@ -159,7 +206,12 @@ pub async fn call(method: Method, path: &str, body: Option<Value>, if_match: Opt
 }
 
 #[cfg(not(feature = "mock"))]
-async fn http(method: Method, path: &str, body: Option<Value>, if_match: Option<i64>) -> Result<Resp, ApiError> {
+async fn http(
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    if_match: Option<i64>,
+) -> Result<Resp, ApiError> {
     use gloo_net::http::{Request, RequestBuilder};
     let url = format!("{BASE}{path}");
     let mut rb: RequestBuilder = match method {
@@ -182,39 +234,68 @@ async fn http(method: Method, path: &str, body: Option<Value>, if_match: Option<
         Some(b) => rb.json(&b).map_err(|e| ApiError::Network(e.to_string()))?,
         None => rb.build().map_err(|e| ApiError::Network(e.to_string()))?,
     };
-    let res = req.send().await.map_err(|e| ApiError::Network(e.to_string()))?;
+    let res = req
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(e.to_string()))?;
     let status = res.status();
-    let etag = res.headers().get("etag").map(|s| s.trim_matches(|c| c == '"' || c == 'W' || c == '/').to_string());
+    let etag = res.headers().get("etag").map(|s| {
+        s.trim_matches(|c| c == '"' || c == 'W' || c == '/')
+            .to_string()
+    });
     let audit_group = res.headers().get("vexil-audit-group");
     let text = res.text().await.unwrap_or_default();
-    let body: Value = if text.is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
+    let body: Value = if text.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(Value::String(text))
+    };
     if (200..300).contains(&status) || status == 304 {
-        Ok(Resp { status, body, etag, audit_group })
+        Ok(Resp {
+            status,
+            body,
+            etag,
+            audit_group,
+        })
     } else {
         Err(problem_to_error(status, &body))
     }
 }
 
 fn decode<T: DeserializeOwned>(r: Resp) -> Result<T, ApiError> {
-    serde_json::from_value(r.body).map_err(|e| ApiError::Network(format!("unexpected response: {e}")))
+    serde_json::from_value(r.body)
+        .map_err(|e| ApiError::Network(format!("unexpected response: {e}")))
 }
 
 pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
     decode(call(Method::Get, path, None, None).await?)
 }
 
-pub async fn send<T: DeserializeOwned>(method: Method, path: &str, body: Value, if_match: Option<i64>) -> Result<(T, Resp), ApiError> {
+pub async fn send<T: DeserializeOwned>(
+    method: Method,
+    path: &str,
+    body: Value,
+    if_match: Option<i64>,
+) -> Result<(T, Resp), ApiError> {
     let r = call(method, path, Some(body), if_match).await?;
-    let t = serde_json::from_value(r.body.clone()).map_err(|e| ApiError::Network(format!("unexpected response: {e}")))?;
+    let t = serde_json::from_value(r.body.clone())
+        .map_err(|e| ApiError::Network(format!("unexpected response: {e}")))?;
     Ok((t, r))
 }
 
 /// A write whose response body the caller does not need.
-pub async fn write(method: Method, path: &str, body: Option<Value>, if_match: Option<i64>) -> Result<Resp, ApiError> {
+pub async fn write(
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+    if_match: Option<i64>,
+) -> Result<Resp, ApiError> {
     call(method, path, body, if_match).await
 }
 
 /// Percent-encode one path segment or query value.
 pub fn enc(s: &str) -> String {
-    js_sys::encode_uri_component(s).as_string().unwrap_or_default()
+    js_sys::encode_uri_component(s)
+        .as_string()
+        .unwrap_or_default()
 }

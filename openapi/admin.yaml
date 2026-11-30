@@ -2311,6 +2311,9 @@ components:
         client_key: { type: string }
         previous_client_key: { type: [string, 'null'] }
         previous_client_key_expires_at: { type: [string, 'null'], format: date-time }
+        runtime_url:
+          type: [string, 'null']
+          description: 'SDK `api` URL (VEXIL_PUBLIC_RUNTIME_URL + /api/v1/); null when not configured.'
         server_key:
           type: [object, 'null']
           description: Metadata only (needs key.manage_server); the secret is never returned after creation.

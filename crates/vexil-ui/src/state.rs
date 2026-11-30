@@ -1,6 +1,6 @@
 //! App-wide context: session, permissions, projects, members, toasts.
 
-use crate::api::{self, types::*, ApiError, Method};
+use crate::api::{self, ApiError, Method, types::*};
 use leptos::prelude::*;
 
 // ───────────── toasts ─────────────
@@ -24,13 +24,22 @@ pub struct Toasts {
 
 impl Toasts {
     pub fn new() -> Self {
-        Self { items: RwSignal::new(vec![]), next: StoredValue::new(1), reverted: RwSignal::new(0) }
+        Self {
+            items: RwSignal::new(vec![]),
+            next: StoredValue::new(1),
+            reverted: RwSignal::new(0),
+        }
     }
     fn push_item(&self, text: String, undo_group: Option<String>, error: bool) {
         let id = self.next.get_value();
         self.next.set_value(id + 1);
         self.items.update(|v| {
-            v.push(ToastItem { id, text, undo_group, error });
+            v.push(ToastItem {
+                id,
+                text,
+                undo_group,
+                error,
+            });
             if v.len() > 3 {
                 v.remove(0);
             }
@@ -44,10 +53,11 @@ impl Toasts {
     }
     pub fn error(&self, e: &ApiError) {
         if matches!(e, ApiError::Unauthenticated)
-            && let Some(s) = use_context::<SessionCtx>() {
-                s.me.set(None);
-                s.checked.set(true);
-            }
+            && let Some(s) = use_context::<SessionCtx>()
+        {
+            s.me.set(None);
+            s.checked.set(true);
+        }
         self.push_item(e.message(), None, true);
     }
     pub fn dismiss(&self, id: u64) {
@@ -58,12 +68,21 @@ impl Toasts {
         self.dismiss(id);
         leptos::task::spawn_local(async move {
             let path = format!("/audit/groups/{}/revert", api::enc(&group));
-            match api::write(Method::Post, &path, Some(serde_json::json!({"comment": "Undo within 5 s"})), None).await {
+            match api::write(
+                Method::Post,
+                &path,
+                Some(serde_json::json!({"comment": "Undo within 5 s"})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     this.reverted.update(|n| *n += 1);
                     this.info("Undone. The revert is in the audit log.");
                 }
-                Err(ApiError::Conflict { .. }) => this.info("Can't undo: it was changed since. See the audit log."),
+                Err(ApiError::Conflict { .. }) => {
+                    this.info("Can't undo: it was changed since. See the audit log.")
+                }
                 Err(e) => this.error(&e),
             }
         });
@@ -126,10 +145,16 @@ impl SessionCtx {
     }
 
     pub fn user_name(&self) -> String {
-        self.me.with(|m| m.as_ref().and_then(|m| m.user.as_ref()).map(|u| u.name.clone()).unwrap_or_default())
+        self.me.with(|m| {
+            m.as_ref()
+                .and_then(|m| m.user.as_ref())
+                .map(|u| u.name.clone())
+                .unwrap_or_default()
+        })
     }
     pub fn user_id(&self) -> Option<i64> {
-        self.me.with(|m| m.as_ref().and_then(|m| m.user.as_ref()).map(|u| u.id))
+        self.me
+            .with(|m| m.as_ref().and_then(|m| m.user.as_ref()).map(|u| u.id))
     }
 
     pub fn org_role(&self) -> String {
@@ -142,13 +167,17 @@ impl SessionCtx {
 
     /// Org-level permission (e.g. `member.read`, `project.create`, `token.manage_service`).
     pub fn can_org(&self, perm: &str) -> bool {
-        self.perms.with(|p| Self::is_org_admin(p) || p.org.iter().any(|x| x == perm))
+        self.perms
+            .with(|p| Self::is_org_admin(p) || p.org.iter().any(|x| x == perm))
     }
 
     /// Project-level permission (e.g. `feature.create`, `segment.write`).
     pub fn can_project(&self, project: &str, perm: &str) -> bool {
         self.perms.with(|p| {
-            Self::is_org_admin(p) || p.projects.get(project).is_some_and(|pp| pp.project.iter().any(|x| x == perm))
+            Self::is_org_admin(p)
+                || p.projects
+                    .get(project)
+                    .is_some_and(|pp| pp.project.iter().any(|x| x == perm))
         })
     }
 
@@ -169,7 +198,10 @@ impl SessionCtx {
             if Self::is_org_admin(p) {
                 p.org_role.clone()
             } else {
-                p.projects.get(project).and_then(|pp| pp.role.clone()).unwrap_or_else(|| "viewer".into())
+                p.projects
+                    .get(project)
+                    .and_then(|pp| pp.role.clone())
+                    .unwrap_or_else(|| "viewer".into())
             }
         })
     }
@@ -180,18 +212,25 @@ impl SessionCtx {
                 return "admin".into();
             }
             let pp = p.projects.get(project);
-            pp.and_then(|pp| pp.environments.get(env)).and_then(|e| e.role.clone())
+            pp.and_then(|pp| pp.environments.get(env))
+                .and_then(|e| e.role.clone())
                 .or_else(|| pp.and_then(|pp| pp.role.clone()))
                 .unwrap_or_else(|| "viewer".into())
         })
     }
 
     pub fn member_name(&self, id: i64) -> String {
-        self.members.with(|m| m.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| format!("#{id}")))
+        self.members.with(|m| {
+            m.iter()
+                .find(|m| m.id == id)
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| format!("#{id}"))
+        })
     }
 
     pub fn project(&self, slug: &str) -> Option<Project> {
-        self.projects.with(|p| p.iter().find(|p| p.slug == slug).cloned())
+        self.projects
+            .with(|p| p.iter().find(|p| p.slug == slug).cloned())
     }
 }
 
@@ -204,10 +243,20 @@ pub fn role_strip(project: &str) -> (String, String) {
     let s = session();
     let role = s.project_role(project);
     let envs: Vec<String> = s.projects.with(|ps| {
-        ps.iter().find(|p| p.slug == project).map(|p| p.environments.iter().map(|e| e.slug.clone()).collect()).unwrap_or_default()
+        ps.iter()
+            .find(|p| p.slug == project)
+            .map(|p| p.environments.iter().map(|e| e.slug.clone()).collect())
+            .unwrap_or_default()
     });
-    let writable: Vec<String> = envs.iter().filter(|e| s.can_env(project, e, "state.toggle")).cloned().collect();
-    let pname = s.project(project).map(|p| p.name).unwrap_or_else(|| project.to_string());
+    let writable: Vec<String> = envs
+        .iter()
+        .filter(|e| s.can_env(project, e, "state.toggle"))
+        .cloned()
+        .collect();
+    let pname = s
+        .project(project)
+        .map(|p| p.name)
+        .unwrap_or_else(|| project.to_string());
     match role.as_str() {
         "owner" => ("Owner".into(), "Full access to every project, environment, key and member.".into()),
         "admin" => ("Admin".into(), format!("Full access to {pname}: flags, segments, environments and keys.")),

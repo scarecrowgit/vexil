@@ -1,7 +1,5 @@
 //! Features, feature states, segment and identity overrides (05 §8, §9, §13, §14).
 
-use std::collections::BTreeMap;
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -146,28 +144,36 @@ pub async fn list_features(
     for f in &feats {
         let mut j = model::feature_json(&mut conn, &p, f).await?;
         if with_states {
-            j["states"] = states_map(&mut conn, f, &envs).await?;
+            j["states"] = states_map(&mut conn, &p, f, &envs).await?;
         }
         items.push(j);
     }
     Ok(Json(page(items, limit, |f| f["name"].clone())))
 }
 
-async fn states_map(conn: &mut PgConnection, f: &FeatureRow, envs: &[EnvRow]) -> ApiResult<Value> {
-    let rows = sqlx::query(
-        "SELECT environment_id, enabled, value, version FROM feature_state WHERE feature_id = $1",
-    )
-    .bind(f.id)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut m = BTreeMap::new();
-    for r in rows {
-        let eid: i64 = r.get("environment_id");
-        if let Some(e) = envs.iter().find(|e| e.id == eid) {
-            m.insert(e.slug.clone(), json!({ "enabled": r.get::<bool, _>("enabled"), "value": r.get::<Option<Value>, _>("value"), "version": r.get::<i64, _>("version") }));
+/// `states`: one full `FeatureState` per readable environment, in environment order
+/// (05 §8 / openapi `getFeature`).
+async fn states_map(
+    conn: &mut PgConnection,
+    p: &ProjectRow,
+    f: &FeatureRow,
+    envs: &[EnvRow],
+) -> ApiResult<Value> {
+    let rows = sqlx::query(sql!("{} WHERE fs.feature_id = $1", ops::STATE_SELECT))
+        .bind(f.id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut out = Vec::with_capacity(envs.len());
+    for e in envs {
+        let eid = e.id;
+        if let Some(r) = rows
+            .iter()
+            .find(|r| r.get::<i64, _>("environment_id") == eid)
+        {
+            out.push(ops::state_json(&p.slug, &f.name, &e.slug, r));
         }
     }
-    Ok(serde_json::to_value(m)?)
+    Ok(Value::Array(out))
 }
 
 #[derive(Deserialize)]
@@ -212,7 +218,7 @@ pub async fn get_feature(
     let f = model::feature(&mut conn, &p, &feature).await?;
     let envs = model::envs(&mut conn, &auth, &p).await?;
     let mut j = model::feature_json(&mut conn, &p, &f).await?;
-    j["states"] = states_map(&mut conn, &f, &envs).await?;
+    j["states"] = states_map(&mut conn, &p, &f, &envs).await?;
     Ok(json_etag(StatusCode::OK, &j, f.version))
 }
 

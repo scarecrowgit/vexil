@@ -1,6 +1,6 @@
 //! Account security: optional 2FA, password, sessions (board "Account security · optional 2FA").
 
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
@@ -50,12 +50,28 @@ pub fn AccountSecurity() -> impl IntoView {
     let verify = move || {
         busy.set(true);
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, "/me/totp/confirm", Some(json!({"code": code.get_untracked().trim()})), None).await {
+            match api::write(
+                Method::Post,
+                "/me/totp/confirm",
+                Some(json!({"code": code.get_untracked().trim()})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
-                    codes.set(enrollment.get_untracked().map(|e| e.recovery_codes).unwrap_or_default());
+                    codes.set(
+                        enrollment
+                            .get_untracked()
+                            .map(|e| e.recovery_codes)
+                            .unwrap_or_default(),
+                    );
                     enrollment.set(None);
                     code.set(String::new());
-                    s.me.update(|m| if let Some(m) = m { m.totp_enabled = true });
+                    s.me.update(|m| {
+                        if let Some(m) = m {
+                            m.totp_enabled = true
+                        }
+                    });
                     t.info("2FA is on.");
                 }
                 Err(e) => t.error(&e),
@@ -65,10 +81,21 @@ pub fn AccountSecurity() -> impl IntoView {
     };
     let turn_off = Callback::new(move |_| {
         leptos::task::spawn_local(async move {
-            match api::write(Method::Delete, "/me/totp", Some(json!({"code": off_code.get_untracked()})), None).await {
+            match api::write(
+                Method::Delete,
+                "/me/totp",
+                Some(json!({"code": off_code.get_untracked()})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     ask_off.set(false);
-                    s.me.update(|m| if let Some(m) = m { m.totp_enabled = false });
+                    s.me.update(|m| {
+                        if let Some(m) = m {
+                            m.totp_enabled = false
+                        }
+                    });
                     t.info("2FA is off. Your recovery codes no longer work.");
                 }
                 Err(e) => t.error(&e),
@@ -78,7 +105,15 @@ pub fn AccountSecurity() -> impl IntoView {
     let sign_out_all = Callback::new(move |_| {
         let navigate = navigate.clone();
         leptos::task::spawn_local(async move {
-            if api::write(Method::Post, "/auth/logout-everywhere", Some(json!({})), None).await.is_ok() {
+            if api::write(
+                Method::Post,
+                "/auth/logout-everywhere",
+                Some(json!({})),
+                None,
+            )
+            .await
+            .is_ok()
+            {
                 s.me.set(None);
                 navigate("/login", Default::default());
             }
@@ -86,7 +121,14 @@ pub fn AccountSecurity() -> impl IntoView {
     });
     let sign_out_one = move |id: String| {
         leptos::task::spawn_local(async move {
-            match api::write(Method::Delete, &format!("/me/sessions/{}", api::enc(&id)), None, None).await {
+            match api::write(
+                Method::Delete,
+                &format!("/me/sessions/{}", api::enc(&id)),
+                None,
+                None,
+            )
+            .await
+            {
                 Ok(_) => refresh.update(|n| *n += 1),
                 Err(e) => t.error(&e),
             }
@@ -103,7 +145,14 @@ pub fn AccountSecurity() -> impl IntoView {
             }
         });
     });
-    let email = move || s.me.with(|m| m.as_ref().and_then(|m| m.user.as_ref()).and_then(|u| u.email.clone()).unwrap_or_default());
+    let email = move || {
+        s.me.with(|m| {
+            m.as_ref()
+                .and_then(|m| m.user.as_ref())
+                .and_then(|u| u.email.clone())
+                .unwrap_or_default()
+        })
+    };
 
     view! {
         <div class="vx-col g8">
@@ -227,7 +276,11 @@ fn QrPlaceholder(seed: String) -> impl IntoView {
             let finder = |cx: usize, cy: usize| x >= cx && x < cx + 7 && y >= cy && y < cy + 7;
             if finder(0, 0) || finder(14, 0) || finder(0, 14) {
                 let (lx, ly) = (x % 14 % 7, y % 14 % 7);
-                lx == 0 || lx == 6 || ly == 0 || ly == 6 || ((2..=4).contains(&lx) && (2..=4).contains(&ly))
+                lx == 0
+                    || lx == 6
+                    || ly == 0
+                    || ly == 6
+                    || ((2..=4).contains(&lx) && (2..=4).contains(&ly))
             } else {
                 h.is_multiple_of(2)
             }

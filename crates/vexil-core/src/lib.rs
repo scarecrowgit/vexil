@@ -7,6 +7,7 @@
 pub mod document;
 pub mod eval;
 pub mod names;
+pub mod rules_api;
 pub mod segment;
 pub mod traits;
 pub mod value;

@@ -117,7 +117,12 @@ pub fn router(pool: PgPool, cfg: AdminConfig) -> Router {
     let state = AppState::new(pool, cfg);
     let request_id = HeaderName::from_static("x-request-id");
     Router::new()
-        .nest("/admin/api/v1", api::routes().fallback(not_found))
+        .nest(
+            "/admin/api/v1",
+            api::routes()
+                .route_layer(axum::middleware::from_fn(http::access_log))
+                .fallback(not_found),
+        )
         .route(
             "/admin/openapi.json",
             axum::routing::get(|| async { axum::Json(openapi_json().clone()) }),
@@ -145,7 +150,14 @@ pub fn router(pool: PgPool, cfg: AdminConfig) -> Router {
         .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
 }
 
-async fn not_found() -> impl IntoResponse {
+async fn not_found(method: axum::http::Method) -> impl IntoResponse {
+    tracing::info!(
+        listener = "admin",
+        route = "unmatched",
+        method = method.as_str(),
+        status = 404u16,
+        "request"
+    );
     ApiError::not_found("route")
 }
 

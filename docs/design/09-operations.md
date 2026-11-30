@@ -68,6 +68,7 @@ All configuration comes from environment variables. Every secret variable also a
 | `VEXIL_AUDIT_HASH_CHAIN` | `false` | Hash-chain audit rows (06 §10). |
 | `VEXIL_SMTP_URL` / `_FILE` | — | Optional `smtps://user:pass@host:465`. Without it, invite links are shown to the inviter to copy. |
 | `VEXIL_SMTP_FROM` | — | Sender address. |
+| `VEXIL_PUBLIC_RUNTIME_URL` | — | Public base URL of the runtime listener (e.g. `https://flags.example.com`). The admin returns it as `runtime_url` in the environment keys response so the UI can show the exact SDK `api` value. |
 | `VEXIL_PROMETHEUS_URL` | — | Optional Prometheus (or compatible) query endpoint the **admin** uses for "last requested" in the stale-flag report and the flag page usage block (D12.1). Without it those fields are `null` / "unknown". |
 | `VEXIL_PROTECTED_UNDO_WINDOW` | `5s` | Undo window shown in the UI after a protected change (07-admin-ui). |
 

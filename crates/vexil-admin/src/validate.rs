@@ -3,7 +3,7 @@
 
 use std::str::FromStr;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use vexil_core::segment::{self, CompiledSegment, RuleNode};
 use vexil_core::traits::{self, Trait, TraitValue};
 use vexil_core::value::{self, ValueKind};
@@ -130,7 +130,8 @@ pub fn has_comment(c: &Option<String>) -> bool {
 
 /// Converts an API rule tree to the stored shape and validates it with `vexil-core`.
 pub fn rules_to_storage(api: &Value) -> ApiResult<Value> {
-    let stored = convert_node(api, 0)?;
+    let stored =
+        vexil_core::rules_api::to_storage(api).map_err(|e| ApiError::validation_at("/rules", e))?;
     let tree = RuleNode::from_json(&stored)
         .map_err(|e| ApiError::validation_at("/rules", e.to_string()))?;
     segment::validate(&tree).map_err(|e| ApiError::validation_at("/rules", e.to_string()))?;
@@ -143,142 +144,9 @@ pub fn rules_to_storage(api: &Value) -> ApiResult<Value> {
     serde_json::to_value(&tree).map_err(ApiError::from)
 }
 
-fn convert_node(v: &Value, depth: usize) -> ApiResult<Value> {
-    if depth > 8 {
-        return Err(ApiError::validation_at("/rules", "rule tree is too deep"));
-    }
-    let o = v
-        .as_object()
-        .ok_or_else(|| ApiError::validation_at("/rules", "a rule must be an object"))?;
-    let ty = o
-        .get("type")
-        .cloned()
-        .unwrap_or(Value::String("ALL".into()));
-    let mut conditions = Vec::new();
-    for c in o
-        .get("conditions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        conditions.push(convert_condition(c)?);
-    }
-    let mut rules = Vec::new();
-    for r in o
-        .get("rules")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        rules.push(convert_node(r, depth + 1)?);
-    }
-    Ok(json!({ "type": ty, "conditions": conditions, "rules": rules }))
-}
-
-fn convert_condition(c: &Value) -> ApiResult<Value> {
-    let o = c
-        .as_object()
-        .ok_or_else(|| ApiError::validation_at("/rules", "a condition must be an object"))?;
-    let property = o
-        .get("trait")
-        .or_else(|| o.get("property"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let operator = o.get("operator").cloned().unwrap_or(Value::Null);
-    let mut value: Option<String> = match o.get("value") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(other) => Some(other.to_string()),
-    };
-    if let Some(values) = o.get("values").and_then(Value::as_array) {
-        let list: Vec<String> = values
-            .iter()
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| v.to_string())
-            })
-            .collect();
-        value = Some(if list.iter().any(|s| s.contains(',')) {
-            serde_json::to_string(&list)?
-        } else {
-            list.join(",")
-        });
-    }
-    if o.get("compare_as").and_then(Value::as_str) == Some("semver")
-        && let Some(v) = &value
-        && !v.ends_with(":semver")
-    {
-        value = Some(format!("{v}:semver"));
-    }
-    let mut m = Map::new();
-    m.insert("property".into(), Value::String(property));
-    m.insert("operator".into(), operator);
-    m.insert("value".into(), value.map_or(Value::Null, Value::String));
-    Ok(Value::Object(m))
-}
-
 /// Stored rule tree → API shape (`trait`, `values`, `compare_as`).
 pub fn rules_to_api(stored: &Value) -> Value {
-    let Some(o) = stored.as_object() else {
-        return stored.clone();
-    };
-    let conditions: Vec<Value> = o
-        .get("conditions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(condition_to_api)
-        .collect();
-    let rules: Vec<Value> = o
-        .get("rules")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(rules_to_api)
-        .collect();
-    json!({ "type": o.get("type").cloned().unwrap_or(Value::Null), "conditions": conditions, "rules": rules })
-}
-
-fn condition_to_api(c: &Value) -> Value {
-    let property = c
-        .get("property")
-        .or_else(|| c.get("property_"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let op = c
-        .get("operator")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let raw = c.get("value").and_then(Value::as_str).map(str::to_owned);
-    let mut out = Map::new();
-    out.insert("trait".into(), property);
-    out.insert("operator".into(), Value::String(op.clone()));
-    match (op.as_str(), raw) {
-        ("IN" | "NOT_IN", Some(v)) => {
-            let list: Vec<String> = if v.trim_start().starts_with('[') {
-                serde_json::from_str(&v)
-                    .unwrap_or_else(|_| v.split(',').map(str::to_owned).collect())
-            } else {
-                v.split(',').map(str::to_owned).collect()
-            };
-            out.insert("value".into(), Value::String(v));
-            out.insert("values".into(), json!(list));
-        }
-        (_, Some(v)) if v.ends_with(":semver") => {
-            out.insert(
-                "value".into(),
-                Value::String(v.trim_end_matches(":semver").to_owned()),
-            );
-            out.insert("compare_as".into(), Value::String("semver".into()));
-        }
-        (_, v) => {
-            out.insert("value".into(), v.map_or(Value::Null, Value::String));
-        }
-    }
-    Value::Object(out)
+    vexil_core::rules_api::to_api(stored)
 }
 
 /// Request traits: `{"brand":"a"}` (API shape) or `[{"trait_key":..,"trait_value":..}]`.
@@ -357,7 +225,9 @@ fn trace_node(
             .map(|s| s.matches(identifier, env_key, traits))
             .unwrap_or(false);
         results.push(r);
-        let mut api = condition_to_api(&serde_json::to_value(c).unwrap_or(Value::Null));
+        let mut api = vexil_core::rules_api::condition_to_api(
+            &serde_json::to_value(c).unwrap_or(Value::Null),
+        );
         if let Value::Object(m) = &mut api {
             let actual = traits::lookup(traits, &c.property)
                 .map(TraitValue::to_json)

@@ -1,7 +1,7 @@
 //! Environments and keys (boards "Environments and keys", "Environments as Viewer").
 
 use super::project_param;
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
@@ -29,19 +29,38 @@ pub fn Environments() -> impl IntoView {
         let _ = refresh.get();
         let _ = s.perms.get();
         leptos::task::spawn_local(async move {
-            let Ok(pg) = api::get::<Page<Environment>>(&format!("/projects/{}/environments", api::enc(&p))).await else { return };
+            let Ok(pg) =
+                api::get::<Page<Environment>>(&format!("/projects/{}/environments", api::enc(&p)))
+                    .await
+            else {
+                return;
+            };
             let mut k = BTreeMap::new();
             for e in &pg.items {
                 if s.can_env(&p, &e.slug, "key.read_client")
-                    && let Ok(x) = api::get::<EnvironmentKeys>(&format!("/projects/{}/environments/{}/keys", api::enc(&p), api::enc(&e.slug))).await {
-                        k.insert(e.slug.clone(), x);
-                    }
+                    && let Ok(x) = api::get::<EnvironmentKeys>(&format!(
+                        "/projects/{}/environments/{}/keys",
+                        api::enc(&p),
+                        api::enc(&e.slug)
+                    ))
+                    .await
+                {
+                    k.insert(e.slug.clone(), x);
+                }
             }
             if let Ok(m) = api::get::<Matrix>(&format!("/projects/{}/matrix", api::enc(&p))).await {
                 let mut on = BTreeMap::new();
                 for e in &m.environments {
-                    let total = m.features.iter().filter(|f| f.cells.contains_key(&e.slug)).count();
-                    let n = m.features.iter().filter(|f| f.cells.get(&e.slug).is_some_and(|c| c.enabled)).count();
+                    let total = m
+                        .features
+                        .iter()
+                        .filter(|f| f.cells.contains_key(&e.slug))
+                        .count();
+                    let n = m
+                        .features
+                        .iter()
+                        .filter(|f| f.cells.get(&e.slug).is_some_and(|c| c.enabled))
+                        .count();
                     on.insert(e.slug.clone(), (n, total));
                 }
                 flags_on.set(on);
@@ -66,7 +85,10 @@ pub fn Environments() -> impl IntoView {
         if is_admin.get() {
             None
         } else if can_client.get() {
-            Some(format!("{}: you can copy client keys. Server keys, protection and cloning need Admin.", util::role_title(&s.project_role(&project.get()))))
+            Some(format!(
+                "{}: you can copy client keys. Server keys, protection and cloning need Admin.",
+                util::role_title(&s.project_role(&project.get()))
+            ))
         } else {
             Some("Viewer: keys are hidden. Ask a project Admin if you need one.".to_string())
         }
@@ -76,7 +98,18 @@ pub fn Environments() -> impl IntoView {
         let p = project.get_untracked();
         let v = envs.with_untracked(|es| es.iter().find(|e| e.slug == slug).map(|e| e.version));
         leptos::task::spawn_local(async move {
-            match api::write(Method::Patch, &format!("/projects/{}/environments/{}", api::enc(&p), api::enc(&slug)), Some(body), v).await {
+            match api::write(
+                Method::Patch,
+                &format!(
+                    "/projects/{}/environments/{}",
+                    api::enc(&p),
+                    api::enc(&slug)
+                ),
+                Some(body),
+                v,
+            )
+            .await
+            {
                 Ok(r) => {
                     t.undoable(msg, r.audit_group);
                     refresh.update(|n| *n += 1);
@@ -88,13 +121,33 @@ pub fn Environments() -> impl IntoView {
     };
     let clone = Callback::new(move |_| {
         let p = project.get_untracked();
-        let src = envs.with_untracked(|es| es.iter().find(|e| e.protected).or(es.first()).map(|e| e.slug.clone())).unwrap_or_default();
+        let src = envs
+            .with_untracked(|es| {
+                es.iter()
+                    .find(|e| e.protected)
+                    .or(es.first())
+                    .map(|e| e.slug.clone())
+            })
+            .unwrap_or_default();
         cloning.set(true);
         leptos::task::spawn_local(async move {
             let slug = format!("{src}-rehearsal");
-            match api::write(Method::Post, &format!("/projects/{}/environments/{}/clone", api::enc(&p), api::enc(&src)), Some(json!({"slug": slug, "name": format!("Copy of {src}")})), None).await {
+            match api::write(
+                Method::Post,
+                &format!(
+                    "/projects/{}/environments/{}/clone",
+                    api::enc(&p),
+                    api::enc(&src)
+                ),
+                Some(json!({"slug": slug, "name": format!("Copy of {src}")})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
-                    t.info(format!("{src} cloned to {slug}. It is not protected and has its own client key."));
+                    t.info(format!(
+                        "{src} cloned to {slug}. It is not protected and has its own client key."
+                    ));
                     refresh.update(|n| *n += 1);
                     s.reload_context().await;
                 }
@@ -106,7 +159,18 @@ pub fn Environments() -> impl IntoView {
     let rotate_server = move |slug: String| {
         let p = project.get_untracked();
         leptos::task::spawn_local(async move {
-            match api::send::<EnvironmentKeys>(Method::Post, &format!("/projects/{}/environments/{}/keys/server/rotate", api::enc(&p), api::enc(&slug)), json!({}), None).await {
+            match api::send::<EnvironmentKeys>(
+                Method::Post,
+                &format!(
+                    "/projects/{}/environments/{}/keys/server/rotate",
+                    api::enc(&p),
+                    api::enc(&slug)
+                ),
+                json!({}),
+                None,
+            )
+            .await
+            {
                 Ok((k, _)) => {
                     secret.set(k.server_key_secret.map(|sk| (slug, sk)));
                     refresh.update(|n| *n += 1);
@@ -117,13 +181,28 @@ pub fn Environments() -> impl IntoView {
     };
     let do_rotate_client = Callback::new(move |_| {
         let p = project.get_untracked();
-        let Some(slug) = rotate_env.get_untracked() else { return };
+        let Some(slug) = rotate_env.get_untracked() else {
+            return;
+        };
         let hours: f64 = grace.get_untracked().parse().unwrap_or(24.0);
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, &format!("/projects/{}/environments/{}/keys/client/rotate", api::enc(&p), api::enc(&slug)), Some(json!({"grace_hours": hours})), None).await {
+            match api::write(
+                Method::Post,
+                &format!(
+                    "/projects/{}/environments/{}/keys/client/rotate",
+                    api::enc(&p),
+                    api::enc(&slug)
+                ),
+                Some(json!({"grace_hours": hours})),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     rotate_env.set(None);
-                    t.info(format!("New client key for {slug}. The previous key works for {hours} more hours."));
+                    t.info(format!(
+                        "New client key for {slug}. The previous key works for {hours} more hours."
+                    ));
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -133,7 +212,18 @@ pub fn Environments() -> impl IntoView {
     let expire_previous = move |slug: String| {
         let p = project.get_untracked();
         leptos::task::spawn_local(async move {
-            match api::write(Method::Delete, &format!("/projects/{}/environments/{}/keys/client/previous", api::enc(&p), api::enc(&slug)), None, None).await {
+            match api::write(
+                Method::Delete,
+                &format!(
+                    "/projects/{}/environments/{}/keys/client/previous",
+                    api::enc(&p),
+                    api::enc(&slug)
+                ),
+                None,
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     t.info(format!("Previous client key of {slug} expired."));
                     refresh.update(|n| *n += 1);
@@ -144,7 +234,18 @@ pub fn Environments() -> impl IntoView {
     };
 
     let grid = "grid-template-columns: minmax(180px, 1.3fr) 110px minmax(220px, 1.6fr) minmax(200px, 1.4fr) 90px 140px; min-width: 1000px;";
-    let runtime = move || format!("FLAGSMITH_API_URL={}/api/v1/\nX-Environment-Key: <client key>", util::window().location().origin().unwrap_or_default());
+    // The runtime may live on another host than the admin: prefer the configured public URL.
+    let runtime = move || {
+        let api = keys
+            .with(|k| k.values().find_map(|x| x.runtime_url.clone()))
+            .unwrap_or_else(|| {
+                format!(
+                    "{}/api/v1/",
+                    util::window().location().origin().unwrap_or_default()
+                )
+            });
+        format!("FLAGSMITH_API_URL={api}\nX-Environment-Key: <client key>")
+    };
 
     view! {
         <div class="vx-head">

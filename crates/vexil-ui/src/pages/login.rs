@@ -1,6 +1,6 @@
 //! Sign in with optional 2FA (board "Sign in · 2FA if turned on") and invite acceptance.
 
-use crate::api::{self, types::*, ApiError, Method};
+use crate::api::{self, ApiError, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use leptos::prelude::*;
@@ -50,7 +50,9 @@ pub fn SignIn() -> impl IntoView {
                     step.set(2);
                 }
                 Ok(_) => finish(),
-                Err(ApiError::Unauthenticated) | Err(ApiError::Invalid { .. }) => error.set(Some("Wrong email or password.".into())),
+                Err(ApiError::Unauthenticated) | Err(ApiError::Invalid { .. }) => {
+                    error.set(Some("Wrong email or password.".into()))
+                }
                 Err(e) => error.set(Some(e.message())),
             }
             busy.set(false);
@@ -59,11 +61,14 @@ pub fn SignIn() -> impl IntoView {
     let submit_code = move || {
         busy.set(true);
         error.set(None);
-        let body = json!({"challenge": challenge.get_untracked(), "code": code.get_untracked().trim()});
+        let body =
+            json!({"challenge": challenge.get_untracked(), "code": code.get_untracked().trim()});
         leptos::task::spawn_local(async move {
             match api::send::<LoginResult>(Method::Post, "/auth/login/totp", body, None).await {
                 Ok(_) => finish(),
-                Err(ApiError::RateLimited { .. }) => error.set(Some("Too many attempts. Try again in 15 minutes.".into())),
+                Err(ApiError::RateLimited { .. }) => {
+                    error.set(Some("Too many attempts. Try again in 15 minutes.".into()))
+                }
                 Err(e) => error.set(Some(match e {
                     ApiError::Unauthenticated => "That code didn't work.".into(),
                     other => other.message(),
@@ -72,8 +77,19 @@ pub fn SignIn() -> impl IntoView {
             busy.set(false);
         });
     };
-    let first_name = move || s.user_name().split(' ').next().unwrap_or_default().to_string();
-    let next = move || query.with(|q| q.get("next")).filter(|n| n.starts_with('/') && !n.starts_with("//")).unwrap_or_else(|| "/".into());
+    let first_name = move || {
+        s.user_name()
+            .split(' ')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let next = move || {
+        query
+            .with(|q| q.get("next"))
+            .filter(|n| n.starts_with('/') && !n.starts_with("//"))
+            .unwrap_or_else(|| "/".into())
+    };
     let _ = t;
 
     view! {
@@ -131,7 +147,14 @@ pub fn AcceptInvite() -> impl IntoView {
         let tk = token.get_untracked();
         let navigate = navigate.clone();
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, &format!("/invites/{}/accept", api::enc(&tk)), Some(body), None).await {
+            match api::write(
+                Method::Post,
+                &format!("/invites/{}/accept", api::enc(&tk)),
+                Some(body),
+                None,
+            )
+            .await
+            {
                 Ok(_) => {
                     s.load();
                     navigate("/", Default::default());

@@ -70,6 +70,7 @@ mod imp {
             oidc,
             oidc_require_totp: env::flag("VEXIL_OIDC_REQUIRE_TOTP", d.oidc_require_totp)?,
             prometheus_url: env::var("VEXIL_PROMETHEUS_URL"),
+            runtime_public_url: env::var("VEXIL_PUBLIC_RUNTIME_URL"),
             trust_proxy: env::var("VEXIL_TRUSTED_PROXIES").is_some(),
             token_max_ttl: env::duration("VEXIL_TOKEN_MAX_TTL", d.token_max_ttl)?,
             identity_override_max_ttl: env::duration(

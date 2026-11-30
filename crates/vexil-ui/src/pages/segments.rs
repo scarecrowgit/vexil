@@ -1,16 +1,30 @@
 //! Segment editor with a live "does an identity with these traits match?" preview (board "Segment editor").
 
 use super::project_param;
-use crate::api::{self, types::*, ApiError, Method};
+use crate::api::{self, ApiError, Method, types::*};
 use crate::ds::*;
 use crate::preview;
 use crate::state::{session, toasts};
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-const OPS: [&str; 13] = ["EQUAL", "NOT_EQUAL", "IN", "NOT_IN", "CONTAINS", "REGEX", "GT", "GTE", "LT", "LTE", "IS_SET", "IS_NOT_SET", "PERCENTAGE_SPLIT"];
+const OPS: [&str; 13] = [
+    "EQUAL",
+    "NOT_EQUAL",
+    "IN",
+    "NOT_IN",
+    "CONTAINS",
+    "REGEX",
+    "GT",
+    "GTE",
+    "LT",
+    "LTE",
+    "IS_SET",
+    "IS_NOT_SET",
+    "PERCENTAGE_SPLIT",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Group {
@@ -27,11 +41,23 @@ fn to_groups(rule: &Rule, seq: &mut u32) -> Vec<Group> {
     let mut out = vec![];
     if !rule.conditions.is_empty() {
         let id = next();
-        out.push(Group { id, kind: rule.kind.clone(), conds: rule.conditions.iter().map(|c| (next(), c.clone())).collect() });
+        out.push(Group {
+            id,
+            kind: rule.kind.clone(),
+            conds: rule
+                .conditions
+                .iter()
+                .map(|c| (next(), c.clone()))
+                .collect(),
+        });
     }
     for r in &rule.rules {
         let id = next();
-        out.push(Group { id, kind: r.kind.clone(), conds: r.conditions.iter().map(|c| (next(), c.clone())).collect() });
+        out.push(Group {
+            id,
+            kind: r.kind.clone(),
+            conds: r.conditions.iter().map(|c| (next(), c.clone())).collect(),
+        });
     }
     out
 }
@@ -40,7 +66,14 @@ fn to_rule(groups: &[Group]) -> Rule {
     Rule {
         kind: "ALL".into(),
         conditions: vec![],
-        rules: groups.iter().map(|g| Rule { kind: g.kind.clone(), conditions: g.conds.iter().map(|c| c.1.clone()).collect(), rules: vec![] }).collect(),
+        rules: groups
+            .iter()
+            .map(|g| Rule {
+                kind: g.kind.clone(),
+                conditions: g.conds.iter().map(|c| c.1.clone()).collect(),
+                rules: vec![],
+            })
+            .collect(),
     }
 }
 
@@ -71,7 +104,9 @@ pub fn Segments() -> impl IntoView {
         let p = project.get();
         let _ = (refresh.get(), t.reverted.get());
         leptos::task::spawn_local(async move {
-            if let Ok(pg) = api::get::<Page<Segment>>(&format!("/projects/{}/segments", api::enc(&p))).await {
+            if let Ok(pg) =
+                api::get::<Page<Segment>>(&format!("/projects/{}/segments", api::enc(&p))).await
+            {
                 list.set(pg.items);
             }
         });
@@ -94,34 +129,62 @@ pub fn Segments() -> impl IntoView {
             }
             match l.iter().find(|x| x.name == sel) {
                 Some(sg) => load(sg),
-                None => {
+                // Only an empty selection jumps to the first segment: a just-created segment may
+                // not be in the (still reloading) list yet.
+                None if sel.is_empty() => {
                     if let Some(first) = l.first() {
-                        navigate(&format!("/p/{}/segments/{}", project.get_untracked(), first.name), Default::default());
+                        navigate(
+                            &format!("/p/{}/segments/{}", project.get_untracked(), first.name),
+                            Default::default(),
+                        );
                     }
                 }
+                None => {}
             }
         });
     }
-    // Trait inputs follow the trait keys used in the rules.
+    // Trait inputs follow the trait keys used in the rules. Their signals are created under the
+    // page's owner: signals created inside the effect would be disposed on its next run.
+    let page_owner = Owner::current().expect("component owner");
     Effect::new(move |_| {
         let keys: Vec<String> = groups.with(|gs| {
-            let mut k: Vec<String> = gs.iter().flat_map(|g| g.conds.iter().map(|c| c.1.trait_key.clone())).filter(|k| !k.is_empty()).collect();
+            let mut k: Vec<String> = gs
+                .iter()
+                .flat_map(|g| g.conds.iter().map(|c| c.1.trait_key.clone()))
+                .filter(|k| !k.is_empty())
+                .collect();
             k.dedup();
             k
         });
         trait_vals.update(|m| {
             for k in &keys {
-                m.entry(k.clone()).or_insert_with(|| RwSignal::new(sample_trait(k)));
+                m.entry(k.clone())
+                    .or_insert_with(|| page_owner.with(|| RwSignal::new(sample_trait(k))));
             }
             m.retain(|k, _| keys.contains(k));
         });
     });
     let traits = Memo::new(move |_| {
-        let text: String = trait_vals.with(|m| m.iter().map(|(k, v)| format!("{k}={}\n", v.get())).collect());
+        let text: String = trait_vals.with(|m| {
+            m.iter()
+                .map(|(k, v)| format!("{k}={}\n", v.get()))
+                .collect()
+        });
         preview::parse_traits(&text)
     });
-    let seg_id = Memo::new(move |_| list.with(|l| l.iter().find(|x| x.name == name.get()).map(|x| x.id).unwrap_or(0)));
-    let trace = Memo::new(move |_| groups.with(|gs| preview::evaluate(&to_rule(gs), seg_id.get(), &identifier.get(), &traits.get())));
+    let seg_id = Memo::new(move |_| {
+        list.with(|l| {
+            l.iter()
+                .find(|x| x.name == name.get())
+                .map(|x| x.id)
+                .unwrap_or(0)
+        })
+    });
+    let trace = Memo::new(move |_| {
+        groups.with(|gs| {
+            preview::evaluate(&to_rule(gs), seg_id.get(), &identifier.get(), &traits.get())
+        })
+    });
 
     // Server confirmation, debounced.
     let seqn = StoredValue::new(0u64);
@@ -140,10 +203,17 @@ pub fn Segments() -> impl IntoView {
                 }
                 leptos::task::spawn_local(async move {
                     let body = json!({"rules": rule, "traits": tr, "identifier": id});
-                    if let Ok((r, _)) = api::send::<SegmentTestResult>(Method::Post, &format!("/projects/{}/segment-test", api::enc(&p)), body, None).await
-                        && seqn.get_value() == my {
-                            server_says.set(Some(r.matches));
-                        }
+                    if let Ok((r, _)) = api::send::<SegmentTestResult>(
+                        Method::Post,
+                        &format!("/projects/{}/segment-test", api::enc(&p)),
+                        body,
+                        None,
+                    )
+                    .await
+                        && seqn.get_value() == my
+                    {
+                        server_says.set(Some(r.matches));
+                    }
                 });
             },
             std::time::Duration::from_millis(400),
@@ -154,10 +224,23 @@ pub fn Segments() -> impl IntoView {
         let _ = s.perms.get();
         s.can_project(&project.get(), "segment.write")
     });
-    let used_by = Memo::new(move |_| list.with(|l| l.iter().find(|x| x.name == name.get()).map(|x| x.used_by.clone()).unwrap_or_default()));
+    let used_by = Memo::new(move |_| {
+        list.with(|l| {
+            l.iter()
+                .find(|x| x.name == name.get())
+                .map(|x| x.used_by.clone())
+                .unwrap_or_default()
+        })
+    });
     let used_in_protected = Memo::new(move |_| {
-        let envs = s.project(&project.get()).map(|p| p.environments).unwrap_or_default();
-        used_by.get().iter().any(|u| envs.iter().any(|e| e.slug == u.environment && e.protected))
+        let envs = s
+            .project(&project.get())
+            .map(|p| p.environments)
+            .unwrap_or_default();
+        used_by
+            .get()
+            .iter()
+            .any(|u| envs.iter().any(|e| e.slug == u.environment && e.protected))
     });
 
     let add_group = move |kind: &str| {
@@ -165,7 +248,19 @@ pub fn Segments() -> impl IntoView {
         seq.update_value(|q| {
             *q += 2;
             let id = *q;
-            groups.update(|g| g.push(Group { id, kind, conds: vec![(id + 1, Condition { operator: "EQUAL".into(), ..Default::default() })] }));
+            groups.update(|g| {
+                g.push(Group {
+                    id,
+                    kind,
+                    conds: vec![(
+                        id + 1,
+                        Condition {
+                            operator: "EQUAL".into(),
+                            ..Default::default()
+                        },
+                    )],
+                })
+            });
         });
     };
     let add_cond = move |gid: u32| {
@@ -174,14 +269,24 @@ pub fn Segments() -> impl IntoView {
             let id = *q;
             groups.update(|gs| {
                 if let Some(g) = gs.iter_mut().find(|g| g.id == gid) {
-                    g.conds.push((id, Condition { operator: "EQUAL".into(), ..Default::default() }));
+                    g.conds.push((
+                        id,
+                        Condition {
+                            operator: "EQUAL".into(),
+                            ..Default::default()
+                        },
+                    ));
                 }
             });
         });
     };
     let edit = move |gid: u32, cid: u32, f: Box<dyn FnOnce(&mut Condition)>| {
         groups.update(|gs| {
-            if let Some(c) = gs.iter_mut().find(|g| g.id == gid).and_then(|g| g.conds.iter_mut().find(|c| c.0 == cid)) {
+            if let Some(c) = gs
+                .iter_mut()
+                .find(|g| g.id == gid)
+                .and_then(|g| g.conds.iter_mut().find(|c| c.0 == cid))
+            {
                 f(&mut c.1);
             }
         });
@@ -205,9 +310,21 @@ pub fn Segments() -> impl IntoView {
         let navigate = navigate.clone();
         leptos::task::spawn_local(async move {
             let r = if new {
-                api::write(Method::Post, &format!("/projects/{}/segments", api::enc(&p)), Some(body), None).await
+                api::write(
+                    Method::Post,
+                    &format!("/projects/{}/segments", api::enc(&p)),
+                    Some(body),
+                    None,
+                )
+                .await
             } else {
-                api::write(Method::Patch, &format!("/projects/{}/segments/{}", api::enc(&p), api::enc(&n)), Some(body), Some(version.get_untracked())).await
+                api::write(
+                    Method::Patch,
+                    &format!("/projects/{}/segments/{}", api::enc(&p), api::enc(&n)),
+                    Some(body),
+                    Some(version.get_untracked()),
+                )
+                .await
             };
             saving.set(false);
             match r {
@@ -218,7 +335,9 @@ pub fn Segments() -> impl IntoView {
                     refresh.update(|x| *x += 1);
                     navigate(&format!("/p/{p}/segments/{n}"), Default::default());
                 }
-                Err(ApiError::CommentRequired) => t.info("This segment is used in a protected environment: add a comment before saving."),
+                Err(ApiError::CommentRequired) => t.info(
+                    "This segment is used in a protected environment: add a comment before saving.",
+                ),
                 Err(e) => t.error(&e),
             }
         });

@@ -47,8 +47,11 @@ pub struct ConfirmReq {
 
 /// The protected-change dialog (07-admin-ui.md §6), shared by every page that writes.
 #[component]
-pub fn ConfirmProtected(req: RwSignal<Option<ConfirmReq>>, #[prop(into)] busy: Signal<bool>) -> impl IntoView {
-    use crate::ds::{Button, Diff, Dialog, TextField};
+pub fn ConfirmProtected(
+    req: RwSignal<Option<ConfirmReq>>,
+    #[prop(into)] busy: Signal<bool>,
+) -> impl IntoView {
+    use crate::ds::{Button, Dialog, Diff, TextField};
     let comment = RwSignal::new(crate::util::storage_get("vexil.last_comment").unwrap_or_default());
     let close = Callback::new(move |_| req.set(None));
     let no_comment = Signal::derive(move || comment.with(|c| c.trim().len() < 3));
@@ -100,7 +103,11 @@ pub fn ValueEditor(
     use crate::ds::RolloutBar;
     let error = Signal::derive(move || {
         let k = kind.get();
-        if k == "boolean_only" { None } else { crate::util::input_to_value(&k, &text.get()).err() }
+        if k == "boolean_only" {
+            None
+        } else {
+            crate::util::input_to_value(&k, &text.get()).err()
+        }
     });
     let id = crate::ds::field_id();
     view! {

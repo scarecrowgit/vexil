@@ -1,15 +1,15 @@
 //! Flag page (boards "Flag page", "Flag page as Toggler", "Flag page as Viewer").
 
-use super::{project_param, ConfirmProtected, ConfirmReq, ValueEditor};
-use crate::api::{self, types::*, ApiError, Method};
+use super::{ConfirmProtected, ConfirmReq, ValueEditor, project_param};
+use crate::api::{self, ApiError, Method, types::*};
 use crate::ds::*;
 use crate::preview;
 use crate::state::{session, toasts};
 use crate::util;
 use leptos::prelude::*;
-use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::NavigateOptions;
-use serde_json::{json, Value};
+use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
+use serde_json::{Value, json};
 
 #[component]
 pub fn FlagPage() -> impl IntoView {
@@ -40,23 +40,51 @@ pub fn FlagPage() -> impl IntoView {
         let (p, f) = (project.get(), feature_name.get());
         let _ = (refresh.get(), t.reverted.get());
         leptos::task::spawn_local(async move {
-            match api::get::<Feature>(&format!("/projects/{}/features/{}", api::enc(&p), api::enc(&f))).await {
+            match api::get::<Feature>(&format!(
+                "/projects/{}/features/{}",
+                api::enc(&p),
+                api::enc(&f)
+            ))
+            .await
+            {
                 Ok(feat) => {
-                    if env.get_untracked().is_empty() || !feat.states.iter().any(|s| s.environment == env.get_untracked()) {
-                        let first = feat.states.iter().find(|s| s.environment.ends_with("prod")).or(feat.states.first()).map(|s| s.environment.clone());
+                    if env.get_untracked().is_empty()
+                        || !feat
+                            .states
+                            .iter()
+                            .any(|s| s.environment == env.get_untracked())
+                    {
+                        let first = feat
+                            .states
+                            .iter()
+                            .find(|s| s.environment.ends_with("prod"))
+                            .or(feat.states.first())
+                            .map(|s| s.environment.clone());
                         env.set(first.unwrap_or_default());
                     }
                     feature.set(Some(feat));
                 }
                 Err(e) => error.set(Some(e.message())),
             }
-            if let Ok(sg) = api::get::<Page<Segment>>(&format!("/projects/{}/segments", api::enc(&p))).await {
+            if let Ok(sg) =
+                api::get::<Page<Segment>>(&format!("/projects/{}/segments", api::enc(&p))).await
+            {
                 segments.set(sg.items);
             }
             let mut ids = vec![];
-            let envs: Vec<String> = s.project(&p).map(|x| x.environments.into_iter().map(|e| e.slug).collect()).unwrap_or_default();
+            let envs: Vec<String> = s
+                .project(&p)
+                .map(|x| x.environments.into_iter().map(|e| e.slug).collect())
+                .unwrap_or_default();
             for e in envs {
-                if let Ok(pg) = api::get::<Page<IdentityOverride>>(&format!("/projects/{}/features/{}/states/{}/identity-overrides", api::enc(&p), api::enc(&f), api::enc(&e))).await {
+                if let Ok(pg) = api::get::<Page<IdentityOverride>>(&format!(
+                    "/projects/{}/features/{}/states/{}/identity-overrides",
+                    api::enc(&p),
+                    api::enc(&f),
+                    api::enc(&e)
+                ))
+                .await
+                {
                     ids.extend(pg.items.into_iter().map(|mut o| {
                         o.environment = e.clone();
                         o
@@ -64,12 +92,31 @@ pub fn FlagPage() -> impl IntoView {
                 }
             }
             id_ovs.set(ids);
-            if let Ok(h) = api::get::<Page<AuditEvent>>(&format!("/audit?project={}&feature={}&limit=5", api::enc(&p), api::enc(&f))).await {
+            if let Ok(h) = api::get::<Page<AuditEvent>>(&format!(
+                "/audit?project={}&feature={}&limit=5",
+                api::enc(&p),
+                api::enc(&f)
+            ))
+            .await
+            {
                 history.set(h.items);
             }
             let mut others = vec![];
-            for op in s.projects.get_untracked().into_iter().filter(|x| x.slug != p) {
-                if api::get::<Feature>(&format!("/projects/{}/features/{}", api::enc(&op.slug), api::enc(&f))).await.is_ok() {
+            for op in s
+                .projects
+                .get_untracked()
+                .into_iter()
+                .filter(|x| x.slug != p)
+            {
+                // Substring search, then an exact-name check: no 404s for projects without the flag.
+                let url = format!(
+                    "/projects/{}/features?q={}&archived=all&limit=50",
+                    api::enc(&op.slug),
+                    api::enc(&f)
+                );
+                if let Ok(pg) = api::get::<Page<Feature>>(&url).await
+                    && pg.items.iter().any(|x| x.name == f)
+                {
                     others.push(op.slug);
                 }
             }
@@ -84,8 +131,17 @@ pub fn FlagPage() -> impl IntoView {
             return;
         }
         leptos::task::spawn_local(async move {
-            if let Ok(st) = api::get::<FeatureState>(&format!("/projects/{}/features/{}/states/{}", api::enc(&p), api::enc(&f), api::enc(&e))).await {
-                let kind = feature.with_untracked(|f| f.as_ref().map(|f| f.value_kind.clone())).unwrap_or_default();
+            if let Ok(st) = api::get::<FeatureState>(&format!(
+                "/projects/{}/features/{}/states/{}",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&e)
+            ))
+            .await
+            {
+                let kind = feature
+                    .with_untracked(|f| f.as_ref().map(|f| f.value_kind.clone()))
+                    .unwrap_or_default();
                 draft.set(util::value_to_input(&kind, &st.value));
                 state.set(Some(st));
             }
@@ -98,21 +154,37 @@ pub fn FlagPage() -> impl IntoView {
             let e = env.get();
             if prev.is_some_and(|p| p != e) {
                 navigate(
-                    &format!("/p/{}/flags/{}?env={}", project.get_untracked(), api::enc(&feature_name.get_untracked()), e),
-                    NavigateOptions { replace: true, scroll: false, ..Default::default() },
+                    &format!(
+                        "/p/{}/flags/{}?env={}",
+                        project.get_untracked(),
+                        api::enc(&feature_name.get_untracked()),
+                        e
+                    ),
+                    NavigateOptions {
+                        replace: true,
+                        scroll: false,
+                        ..Default::default()
+                    },
                 );
             }
             e
         });
     }
 
-    let kind = Memo::new(move |_| feature.with(|f| f.as_ref().map(|f| f.value_kind.clone()).unwrap_or_default()));
-    let env_meta = move |e: &str| s.project(&project.get_untracked()).and_then(|p| p.environments.into_iter().find(|x| x.slug == e));
-    let protected = Memo::new(move |_| env_meta(&env.get()).is_some_and(|e| e.protected));
-    let can = move |perm: &'static str| Signal::derive(move || {
-        let _ = s.perms.get();
-        s.can_env(&project.get(), &env.get(), perm)
+    let kind = Memo::new(move |_| {
+        feature.with(|f| f.as_ref().map(|f| f.value_kind.clone()).unwrap_or_default())
     });
+    let env_meta = move |e: &str| {
+        s.project(&project.get_untracked())
+            .and_then(|p| p.environments.into_iter().find(|x| x.slug == e))
+    };
+    let protected = Memo::new(move |_| env_meta(&env.get()).is_some_and(|e| e.protected));
+    let can = move |perm: &'static str| {
+        Signal::derive(move || {
+            let _ = s.perms.get();
+            s.can_env(&project.get(), &env.get(), perm)
+        })
+    };
     let can_toggle = can("state.toggle");
     let can_value = can("state.edit_value");
     let can_segov = can("segment_override.write");
@@ -123,17 +195,45 @@ pub fn FlagPage() -> impl IntoView {
     });
 
     let tabs = Signal::derive(move || {
-        let names = feature.with(|f| f.as_ref().map(|f| f.states.iter().map(|s| s.environment.clone()).collect::<Vec<_>>()).unwrap_or_default());
-        let order: Vec<Environment> = s.project(&project.get()).map(|p| p.environments).unwrap_or_default();
-        order.into_iter().filter(|e| names.contains(&e.slug)).map(|e| TabItem { id: e.slug.clone(), label: e.slug, protected: e.protected, count: None }).collect::<Vec<_>>()
+        let names = feature.with(|f| {
+            f.as_ref()
+                .map(|f| {
+                    f.states
+                        .iter()
+                        .map(|s| s.environment.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
+        let order: Vec<Environment> = s
+            .project(&project.get())
+            .map(|p| p.environments)
+            .unwrap_or_default();
+        order
+            .into_iter()
+            .filter(|e| names.contains(&e.slug))
+            .map(|e| TabItem {
+                id: e.slug.clone(),
+                label: e.slug,
+                protected: e.protected,
+                count: None,
+            })
+            .collect::<Vec<_>>()
     });
 
     let notice = Memo::new(move |_| {
         let _ = s.perms.get();
         let p = project.get();
         let role = s.project_role(&p);
-        let envs: Vec<String> = s.project(&p).map(|x| x.environments.into_iter().map(|e| e.slug).collect()).unwrap_or_default();
-        let w: Vec<String> = envs.iter().filter(|e| s.can_env(&p, e, "state.toggle")).cloned().collect();
+        let envs: Vec<String> = s
+            .project(&p)
+            .map(|x| x.environments.into_iter().map(|e| e.slug).collect())
+            .unwrap_or_default();
+        let w: Vec<String> = envs
+            .iter()
+            .filter(|e| s.can_env(&p, e, "state.toggle"))
+            .cloned()
+            .collect();
         let ro: Vec<String> = envs.iter().filter(|e| !w.contains(e)).cloned().collect();
         match role.as_str() {
             "owner" | "admin" => None,
@@ -146,15 +246,32 @@ pub fn FlagPage() -> impl IntoView {
 
     // ── writes ──
     let patch_state = move |body: Value, comment: Option<String>, msg: String| {
-        let Some(st) = state.get_untracked() else { return };
-        let (p, f, e) = (project.get_untracked(), feature_name.get_untracked(), env.get_untracked());
+        let Some(st) = state.get_untracked() else {
+            return;
+        };
+        let (p, f, e) = (
+            project.get_untracked(),
+            feature_name.get_untracked(),
+            env.get_untracked(),
+        );
         let mut body = body;
         if let Some(c) = comment {
             body["comment"] = json!(c);
         }
         saving.set(true);
         leptos::task::spawn_local(async move {
-            let r = api::send::<FeatureState>(Method::Patch, &format!("/projects/{}/features/{}/states/{}", api::enc(&p), api::enc(&f), api::enc(&e)), body, Some(st.version)).await;
+            let r = api::send::<FeatureState>(
+                Method::Patch,
+                &format!(
+                    "/projects/{}/features/{}/states/{}",
+                    api::enc(&p),
+                    api::enc(&f),
+                    api::enc(&e)
+                ),
+                body,
+                Some(st.version),
+            )
+            .await;
             saving.set(false);
             confirm.set(None);
             match r {
@@ -183,7 +300,9 @@ pub fn FlagPage() -> impl IntoView {
                 env: e.clone(),
                 lines: vec![(format!("enabled: {}", !to), format!("enabled: {to}"))],
                 cta: format!("{} in {e}", if to { "Enable" } else { "Disable" }),
-                on_confirm: Callback::new(move |c: String| patch_state(json!({"enabled": to}), Some(c), msg.clone())),
+                on_confirm: Callback::new(move |c: String| {
+                    patch_state(json!({"enabled": to}), Some(c), msg.clone())
+                }),
             }));
         } else {
             patch_state(json!({"enabled": to}), None, msg);
@@ -191,7 +310,13 @@ pub fn FlagPage() -> impl IntoView {
     });
 
     let dirty = Memo::new(move |_| {
-        state.with(|st| st.as_ref().is_some_and(|st| util::input_to_value(&kind.get(), &draft.get()).ok().is_some_and(|v| v != st.value)))
+        state.with(|st| {
+            st.as_ref().is_some_and(|st| {
+                util::input_to_value(&kind.get(), &draft.get())
+                    .ok()
+                    .is_some_and(|v| v != st.value)
+            })
+        })
     });
     let draft_valid = Memo::new(move |_| util::input_to_value(&kind.get(), &draft.get()).is_ok());
     let save_label = Signal::derive(move || {
@@ -200,11 +325,19 @@ pub fn FlagPage() -> impl IntoView {
             "percent" => format!("Set {}% in {e}", draft.get()),
             _ => format!("Save value in {e}"),
         };
-        if protected.get() { format!("{v}…") } else { v }
+        if protected.get() {
+            format!("{v}…")
+        } else {
+            v
+        }
     });
     let save_value = Callback::new(move |_| {
-        let Ok(v) = util::input_to_value(&kind.get_untracked(), &draft.get_untracked()) else { return };
-        let before = state.with_untracked(|s| s.as_ref().map(|s| s.value.clone())).unwrap_or_default();
+        let Ok(v) = util::input_to_value(&kind.get_untracked(), &draft.get_untracked()) else {
+            return;
+        };
+        let before = state
+            .with_untracked(|s| s.as_ref().map(|s| s.value.clone()))
+            .unwrap_or_default();
         let f = feature_name.get_untracked();
         let e = env.get_untracked();
         let shown = util::value_label(&kind.get_untracked(), true, &v);
@@ -214,9 +347,14 @@ pub fn FlagPage() -> impl IntoView {
             confirm.set(Some(ConfirmReq {
                 title: format!("Set {f} to {shown} in {e}?"),
                 env: e.clone(),
-                lines: vec![(format!("value: {}", util::json_summary(&before)), format!("value: {}", util::json_summary(&v)))],
+                lines: vec![(
+                    format!("value: {}", util::json_summary(&before)),
+                    format!("value: {}", util::json_summary(&v)),
+                )],
                 cta: format!("Set {shown} in {e}"),
-                on_confirm: Callback::new(move |c: String| patch_state(json!({"value": v2.clone()}), Some(c), msg.clone())),
+                on_confirm: Callback::new(move |c: String| {
+                    patch_state(json!({"value": v2.clone()}), Some(c), msg.clone())
+                }),
             }));
         } else {
             patch_state(json!({"value": v}), None, msg);
@@ -232,9 +370,19 @@ pub fn FlagPage() -> impl IntoView {
         let archived = feature.with_untracked(|x| x.as_ref().is_some_and(|x| x.archived));
         leptos::task::spawn_local(async move {
             let op = if archived { "unarchive" } else { "archive" };
-            match api::write(Method::Post, &format!("/projects/{}/features/{}/{op}", api::enc(&p), api::enc(&f)), Some(json!({})), None).await {
+            match api::write(
+                Method::Post,
+                &format!("/projects/{}/features/{}/{op}", api::enc(&p), api::enc(&f)),
+                Some(json!({})),
+                None,
+            )
+            .await
+            {
                 Ok(r) => {
-                    t.undoable(format!("{f} {op}d. SDKs still get it unchanged."), r.audit_group);
+                    t.undoable(
+                        format!("{f} {op}d. SDKs still get it unchanged."),
+                        r.audit_group,
+                    );
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -243,19 +391,47 @@ pub fn FlagPage() -> impl IntoView {
     });
 
     // ── segment overrides ──
-    let seg_rows = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.segment_overrides.clone()).unwrap_or_default()));
-    let seg_rule = move |name: &str| segments.with(|sg| sg.iter().find(|s| s.name == name).map(|s| preview::summary(&s.rules)).unwrap_or_default());
+    let seg_rows = Memo::new(move |_| {
+        state.with(|s| {
+            s.as_ref()
+                .map(|s| s.segment_overrides.clone())
+                .unwrap_or_default()
+        })
+    });
+    let seg_rule = move |name: &str| {
+        segments.with(|sg| {
+            sg.iter()
+                .find(|s| s.name == name)
+                .map(|s| preview::summary(&s.rules))
+                .unwrap_or_default()
+        })
+    };
     let reorder = move |name: String, delta: i64| {
-        let mut order: Vec<String> = seg_rows.get_untracked().into_iter().map(|o| o.segment).collect();
-        let Some(i) = order.iter().position(|x| *x == name) else { return };
+        let mut order: Vec<String> = seg_rows
+            .get_untracked()
+            .into_iter()
+            .map(|o| o.segment)
+            .collect();
+        let Some(i) = order.iter().position(|x| *x == name) else {
+            return;
+        };
         let j = i as i64 + delta;
         if j < 0 || j as usize >= order.len() {
             return;
         }
         order.swap(i, j as usize);
-        let (p, f, e) = (project.get_untracked(), feature_name.get_untracked(), env.get_untracked());
+        let (p, f, e) = (
+            project.get_untracked(),
+            feature_name.get_untracked(),
+            env.get_untracked(),
+        );
         leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}/segment-overrides/reorder", api::enc(&p), api::enc(&f), api::enc(&e));
+            let path = format!(
+                "/projects/{}/features/{}/states/{}/segment-overrides/reorder",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&e)
+            );
             match api::write(Method::Post, &path, Some(json!({"order": order})), None).await {
                 Ok(r) => {
                     t.undoable("Segment override order changed", r.audit_group);
@@ -266,12 +442,25 @@ pub fn FlagPage() -> impl IntoView {
         });
     };
     let delete_seg = move |name: String, version: i64| {
-        let (p, f, e) = (project.get_untracked(), feature_name.get_untracked(), env.get_untracked());
+        let (p, f, e) = (
+            project.get_untracked(),
+            feature_name.get_untracked(),
+            env.get_untracked(),
+        );
         leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}/segment-overrides/{}", api::enc(&p), api::enc(&f), api::enc(&e), api::enc(&name));
+            let path = format!(
+                "/projects/{}/features/{}/states/{}/segment-overrides/{}",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&e),
+                api::enc(&name)
+            );
             match api::write(Method::Delete, &path, None, Some(version)).await {
                 Ok(r) => {
-                    t.undoable(format!("Segment override {name} removed in {e}"), r.audit_group);
+                    t.undoable(
+                        format!("Segment override {name} removed in {e}"),
+                        r.audit_group,
+                    );
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -283,11 +472,22 @@ pub fn FlagPage() -> impl IntoView {
     let new_seg_on = RwSignal::new(true);
     let new_seg_val = RwSignal::new(String::new());
     let add_seg = Callback::new(move |_| {
-        let (p, f, e) = (project.get_untracked(), feature_name.get_untracked(), env.get_untracked());
+        let (p, f, e) = (
+            project.get_untracked(),
+            feature_name.get_untracked(),
+            env.get_untracked(),
+        );
         let seg = new_seg.get_untracked();
-        let v = util::input_to_value(&kind.get_untracked(), &new_seg_val.get_untracked()).unwrap_or(Value::Null);
+        let v = util::input_to_value(&kind.get_untracked(), &new_seg_val.get_untracked())
+            .unwrap_or(Value::Null);
         leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}/segment-overrides/{}", api::enc(&p), api::enc(&f), api::enc(&e), api::enc(&seg));
+            let path = format!(
+                "/projects/{}/features/{}/states/{}/segment-overrides/{}",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&e),
+                api::enc(&seg)
+            );
             match api::write(Method::Put, &path, Some(json!({"enabled": new_seg_on.get_untracked(), "value": v, "comment": "Added from the flag page"})), None).await {
                 Ok(r) => {
                     add_seg_open.set(false);
@@ -307,22 +507,37 @@ pub fn FlagPage() -> impl IntoView {
     let new_id_comment = RwSignal::new(String::new());
     let new_id_exp = RwSignal::new("7".to_string());
     let add_id = Callback::new(move |_| {
-        let (p, f, e) = (project.get_untracked(), feature_name.get_untracked(), env.get_untracked());
+        let (p, f, e) = (
+            project.get_untracked(),
+            feature_name.get_untracked(),
+            env.get_untracked(),
+        );
         let ident = new_ident.get_untracked().trim().to_string();
         if ident.is_empty() {
             return;
         }
-        let v = util::input_to_value(&kind.get_untracked(), &new_id_val.get_untracked()).unwrap_or(Value::Null);
+        let v = util::input_to_value(&kind.get_untracked(), &new_id_val.get_untracked())
+            .unwrap_or(Value::Null);
         let exp = new_id_exp.get_untracked();
-        let expires = (exp != "never").then(|| util::iso_in_days(exp.parse::<f64>().unwrap_or(7.0)));
+        let expires =
+            (exp != "never").then(|| util::iso_in_days(exp.parse::<f64>().unwrap_or(7.0)));
         leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}/identity-overrides/{}", api::enc(&p), api::enc(&f), api::enc(&e), api::enc(&ident));
+            let path = format!(
+                "/projects/{}/features/{}/states/{}/identity-overrides/{}",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&e),
+                api::enc(&ident)
+            );
             let body = json!({"enabled": new_id_on.get_untracked(), "value": v, "comment": new_id_comment.get_untracked(), "expires_at": expires});
             match api::write(Method::Put, &path, Some(body), None).await {
                 Ok(r) => {
                     add_id_open.set(false);
                     new_ident.set(String::new());
-                    t.undoable(format!("Identity override for {ident} set in {e}"), r.audit_group);
+                    t.undoable(
+                        format!("Identity override for {ident} set in {e}"),
+                        r.audit_group,
+                    );
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -332,10 +547,19 @@ pub fn FlagPage() -> impl IntoView {
     let delete_id = move |o: IdentityOverride| {
         let (p, f) = (project.get_untracked(), feature_name.get_untracked());
         leptos::task::spawn_local(async move {
-            let path = format!("/projects/{}/features/{}/states/{}/identity-overrides/{}", api::enc(&p), api::enc(&f), api::enc(&o.environment), api::enc(&o.identifier));
+            let path = format!(
+                "/projects/{}/features/{}/states/{}/identity-overrides/{}",
+                api::enc(&p),
+                api::enc(&f),
+                api::enc(&o.environment),
+                api::enc(&o.identifier)
+            );
             match api::write(Method::Delete, &path, None, Some(o.version)).await {
                 Ok(r) => {
-                    t.undoable(format!("Identity override for {} removed", o.identifier), r.audit_group);
+                    t.undoable(
+                        format!("Identity override for {} removed", o.identifier),
+                        r.audit_group,
+                    );
                     refresh.update(|n| *n += 1);
                 }
                 Err(e) => t.error(&e),
@@ -347,12 +571,24 @@ pub fn FlagPage() -> impl IntoView {
         "percent" => "percent · 0–100".to_string(),
         k => util::kind_label(k).to_string(),
     };
-    let project_name = move || s.project(&project.get()).map(|p| p.name).unwrap_or_default();
-    let segment_opts = Signal::derive(move || segments.get().into_iter().map(|s| (s.name.clone(), s.name)).collect::<Vec<_>>());
-    let pct_help = Signal::derive(move || match kind.get().as_str() {
+    let project_name = move || {
+        s.project(&project.get())
+            .map(|p| p.name)
+            .unwrap_or_default()
+    };
+    let segment_opts = Signal::derive(move || {
+        segments
+            .get()
+            .into_iter()
+            .map(|s| (s.name.clone(), s.name))
+            .collect::<Vec<_>>()
+    });
+    let pct_help = Signal::derive(move || {
+        match kind.get().as_str() {
         "percent" => "Changing the percent moves people between groups: A/B analytics rebuilds groups from events, so this is safe mid-test.".to_string(),
-        "json" => "Validated against the value schema, in the UI and the Admin API.".to_string(),
+        "json" => "Must be valid JSON. The Admin API checks it against the value schema on save.".to_string(),
         _ => String::new(),
+    }
     });
     let value_label = Signal::derive(move || match kind.get().as_str() {
         "percent" => "Percent".to_string(),
@@ -649,7 +885,13 @@ pub fn FlagPage() -> impl IntoView {
 
 #[component]
 pub fn HistoryItem(h: AuditEvent) -> impl IntoView {
-    let via = if h.actor.kind == "token" { "API token" } else if h.actor.kind == "user" { "UI" } else { "system" };
+    let via = if h.actor.kind == "token" {
+        "API token"
+    } else if h.actor.kind == "user" {
+        "UI"
+    } else {
+        "system"
+    };
     let what = describe(&h);
     let (minus, plus) = diff_lines(&h);
     view! {
@@ -669,13 +911,25 @@ pub fn HistoryItem(h: AuditEvent) -> impl IntoView {
 
 /// "changed value in prod", "enabled in stage", "added identity override".
 pub fn describe(h: &AuditEvent) -> String {
-    let env = h.object.environment.clone().map(|e| format!(" in {e}")).unwrap_or_default();
+    let env = h
+        .object
+        .environment
+        .clone()
+        .map(|e| format!(" in {e}"))
+        .unwrap_or_default();
     let before = h.before.clone().unwrap_or(Value::Null);
     let after = h.after.clone().unwrap_or(Value::Null);
     match h.action.as_str() {
         "feature_state.update" => {
             if before.get("enabled") != after.get("enabled") && after.get("enabled").is_some() {
-                format!("{}{env}", if after["enabled"].as_bool() == Some(true) { "enabled" } else { "disabled" })
+                format!(
+                    "{}{env}",
+                    if after["enabled"].as_bool() == Some(true) {
+                        "enabled"
+                    } else {
+                        "disabled"
+                    }
+                )
             } else {
                 format!("changed value{env}")
             }
@@ -699,7 +953,10 @@ pub fn describe(h: &AuditEvent) -> String {
 pub fn diff_lines(h: &AuditEvent) -> (String, String) {
     fn flat(v: &Option<Value>) -> Vec<(String, String)> {
         match v {
-            Some(Value::Object(m)) => m.iter().map(|(k, v)| (k.clone(), util::json_summary(v))).collect(),
+            Some(Value::Object(m)) => m
+                .iter()
+                .map(|(k, v)| (k.clone(), util::json_summary(v)))
+                .collect(),
             Some(Value::Null) | None => vec![],
             Some(v) => vec![("value".into(), util::json_summary(v))],
         }
@@ -713,8 +970,31 @@ pub fn diff_lines(h: &AuditEvent) -> (String, String) {
     };
     let get = |l: &Vec<(String, String)>, k: &str| l.iter().find(|x| x.0 == k).map(|x| x.1.clone());
     let changed: Vec<&String> = keys.iter().filter(|k| get(&b, k) != get(&a, k)).collect();
-    let show = if changed.is_empty() { keys.iter().collect() } else { changed };
-    let minus = show.iter().map(|k| format!("- {k}: {}", get(&b, k).unwrap_or_else(|| "(none)".into()))).collect::<Vec<_>>().join("\n");
-    let plus = show.iter().map(|k| format!("+ {k}: {}", get(&a, k).unwrap_or_else(|| "(none)".into()))).collect::<Vec<_>>().join("\n");
-    (if minus.is_empty() { "- (none)".into() } else { minus }, if plus.is_empty() { "+ (none)".into() } else { plus })
+    let show = if changed.is_empty() {
+        keys.iter().collect()
+    } else {
+        changed
+    };
+    let minus = show
+        .iter()
+        .map(|k| format!("- {k}: {}", get(&b, k).unwrap_or_else(|| "(none)".into())))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let plus = show
+        .iter()
+        .map(|k| format!("+ {k}: {}", get(&a, k).unwrap_or_else(|| "(none)".into())))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (
+        if minus.is_empty() {
+            "- (none)".into()
+        } else {
+            minus
+        },
+        if plus.is_empty() {
+            "+ (none)".into()
+        } else {
+            plus
+        },
+    )
 }

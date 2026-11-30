@@ -326,6 +326,55 @@ impl CompiledSegment {
     }
 }
 
+/// Per-node match result of [`CompiledSegment::trace`] (for previews: which condition passed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    pub result: bool,
+    /// One entry per condition of this node, in order.
+    pub conditions: Vec<bool>,
+    /// One entry per child rule, in order.
+    pub children: Vec<Trace>,
+}
+
+impl CompiledSegment {
+    /// Like [`matches`](Self::matches), but reports every condition and child rule. Uses the
+    /// same per-condition matcher as the runtime. An empty tree never matches.
+    pub fn trace(&self, identifier: Option<&str>, env_key: &str, traits: &[Trait]) -> Trace {
+        let ctx = Ctx {
+            segment_id: self.id,
+            identifier,
+            env_key,
+            traits,
+        };
+        let mut t = trace_node(&self.root, &ctx);
+        t.result &= self.has_conditions;
+        t
+    }
+}
+
+fn trace_node(n: &CompiledNode, ctx: &Ctx<'_>) -> Trace {
+    let conditions: Vec<bool> = n
+        .conditions
+        .iter()
+        .map(|c| eval_condition(c, ctx))
+        .collect();
+    let children: Vec<Trace> = n.rules.iter().map(|r| trace_node(r, ctx)).collect();
+    let mut items = conditions
+        .iter()
+        .copied()
+        .chain(children.iter().map(|c| c.result));
+    let result = match n.ty {
+        RuleType::All => items.all(|b| b),
+        RuleType::Any => items.any(|b| b),
+        RuleType::None => !items.any(|b| b),
+    };
+    Trace {
+        result,
+        conditions,
+        children,
+    }
+}
+
 fn compile_node(n: &RuleNode, index: &mut usize) -> Result<CompiledNode, SegmentError> {
     let mut conditions = Vec::with_capacity(n.conditions.len());
     for c in &n.conditions {

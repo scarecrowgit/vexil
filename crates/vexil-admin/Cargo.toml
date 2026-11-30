@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+metrics.workspace = true
 vexil-core.workspace = true
 vexil-store.workspace = true
 axum.workspace = true

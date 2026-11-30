@@ -1,7 +1,7 @@
 //! Stale flags (board "Stale flags").
 
 use super::project_param;
-use crate::api::{self, types::*, Method};
+use crate::api::{self, Method, types::*};
 use crate::ds::*;
 use crate::state::{session, toasts};
 use crate::util;
@@ -24,7 +24,12 @@ pub fn StaleFlags() -> impl IntoView {
         let (p, a) = (project.get(), age.get());
         let _ = (refresh.get(), t.reverted.get());
         leptos::task::spawn_local(async move {
-            match api::get::<StaleReport>(&format!("/projects/{}/reports/stale?days={a}", api::enc(&p))).await {
+            match api::get::<StaleReport>(&format!(
+                "/projects/{}/reports/stale?days={a}",
+                api::enc(&p)
+            ))
+            .await
+            {
                 Ok(r) => {
                     if a == "30" {
                         s.stale_count.set(Some(r.items.len()));
@@ -35,9 +40,18 @@ pub fn StaleFlags() -> impl IntoView {
             }
         });
     });
-    let has_usage = Memo::new(move |_| report.with(|r| r.as_ref().is_some_and(|r| r.items.iter().any(|i| i.last_requested_at.is_some()))));
+    let has_usage = Memo::new(move |_| {
+        report.with(|r| {
+            r.as_ref()
+                .is_some_and(|r| r.items.iter().any(|i| i.last_requested_at.is_some()))
+        })
+    });
     let last_req = |i: &StaleItem| -> Option<f64> {
-        i.last_requested_at.as_ref()?.values().filter_map(|v| v.as_deref().and_then(util::parse_ms)).reduce(f64::max)
+        i.last_requested_at
+            .as_ref()?
+            .values()
+            .filter_map(|v| v.as_deref().and_then(util::parse_ms))
+            .reduce(f64::max)
     };
     let rows = Memo::new(move |_| {
         report.with(|r| {
@@ -46,7 +60,11 @@ pub fn StaleFlags() -> impl IntoView {
                     r.items
                         .iter()
                         .filter(|i| !identical.get() || i.state.is_some())
-                        .filter(|i| !unrequested.get() || last_req(i).is_none_or(|t| util::now_ms() - t > 7.0 * 86_400_000.0))
+                        .filter(|i| {
+                            !unrequested.get()
+                                || last_req(i)
+                                    .is_none_or(|t| util::now_ms() - t > 7.0 * 86_400_000.0)
+                        })
                         .cloned()
                         .collect::<Vec<_>>()
                 })
@@ -57,7 +75,18 @@ pub fn StaleFlags() -> impl IntoView {
         let p = project.get_untracked();
         leaving.set(Some(name.clone()));
         leptos::task::spawn_local(async move {
-            match api::write(Method::Post, &format!("/projects/{}/features/{}/archive", api::enc(&p), api::enc(&name)), Some(json!({"comment": "Stale report"})), None).await {
+            match api::write(
+                Method::Post,
+                &format!(
+                    "/projects/{}/features/{}/archive",
+                    api::enc(&p),
+                    api::enc(&name)
+                ),
+                Some(json!({"comment": "Stale report"})),
+                None,
+            )
+            .await
+            {
                 Ok(r) => {
                     t.undoable(format!("{name} archived"), r.audit_group);
                     refresh.update(|n| *n += 1);
