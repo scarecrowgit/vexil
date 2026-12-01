@@ -76,3 +76,15 @@ html, body { margin: 0; background: var(--bg); }
 .vx-overlay-panel { width: min(560px, calc(100vw - 32px)) !important; }
 .vx-matrix-wrap { position: relative; }
 @media (max-width: 1100px) { .vx-main { padding: 24px; } }
+/* Member page: one row per scope (org, project, environment) with a role switch. */
+.vx-acc { display: flex; flex-direction: column; }
+.vx-acc-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 14px 20px; border-bottom: 1px solid var(--rule); }
+.vx-acc-row:last-child { border-bottom: 0; }
+.vx-acc-head { background: var(--surface-2); }
+.vx-acc-label { display: flex; flex-direction: column; gap: 2px; min-width: 200px; flex: 1 1 240px; }
+.vx-acc-note { margin: 0; padding: 14px 20px; }
+.vx-roleswitch { flex: 0 1 520px; min-width: 0; }
+.vx-roleswitch .ln-seg-opt { padding: 0 8px; }
+.vx-roleswitch .ln-seg-opt:disabled { cursor: default; }
+.vx-roleswitch[aria-disabled="true"] { opacity: .6; }
+a.vx-rowbtn { text-decoration: none; }

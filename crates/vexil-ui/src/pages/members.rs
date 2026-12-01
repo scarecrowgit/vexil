@@ -36,10 +36,8 @@ pub fn Members() -> impl IntoView {
     let tab = RwSignal::new("people".to_string());
     let bindings = RwSignal::new(BTreeMap::<String, Vec<RoleBinding>>::new());
     let org = RwSignal::new(None::<OrgSettings>);
-    let selected = RwSignal::new(None::<i64>);
     let highlight = RwSignal::new("editor".to_string());
     let refresh = RwSignal::new(0u64);
-    let flash = RwSignal::new((String::new(), 0u64));
 
     let invite_open = RwSignal::new(false);
     let inv_email = RwSignal::new(String::new());
@@ -74,18 +72,6 @@ pub fn Members() -> impl IntoView {
             }
         });
     });
-    Effect::new(move |_| {
-        if selected.get().is_none()
-            && let Some(m) = s.members.with(|ms| {
-                ms.iter()
-                    .find(|m| m.kind == "human" && m.org_role == "member")
-                    .map(|m| m.id)
-            })
-        {
-            selected.set(Some(m));
-        }
-    });
-
     let can_manage = Memo::new(move |_| {
         let _ = s.perms.get();
         s.can_org("member.manage")
@@ -166,35 +152,6 @@ pub fn Members() -> impl IntoView {
             .join(" · ")
     };
 
-    let set_binding = move |uid: i64, project: String, env: Option<String>, role: String| {
-        leptos::task::spawn_local(async move {
-            let path = match &env {
-                Some(e) => format!(
-                    "/projects/{}/environments/{}/role-bindings/{uid}",
-                    api::enc(&project),
-                    api::enc(e)
-                ),
-                None => format!("/projects/{}/role-bindings/{uid}", api::enc(&project)),
-            };
-            let r = if role == "inherit" {
-                api::write(Method::Delete, &path, None, None).await
-            } else {
-                api::write(Method::Put, &path, Some(json!({"role": role})), None).await
-            };
-            match r {
-                Ok(_) => {
-                    flash.update(|f| {
-                        *f = (
-                            format!("{project}/{}", env.clone().unwrap_or_default()),
-                            f.1 + 1,
-                        )
-                    });
-                    refresh.update(|n| *n += 1);
-                }
-                Err(e) => t.error(&e),
-            }
-        });
-    };
     let set_2fa = Callback::new(move |v: bool| {
         let ver = org.with_untracked(|o| o.as_ref().map(|o| o.version));
         leptos::task::spawn_local(async move {
@@ -231,7 +188,7 @@ pub fn Members() -> impl IntoView {
         let on = h.iter().filter(|m| m.totp_enabled).count();
         let req = org.with(|o| o.as_ref().is_some_and(|o| o.require_2fa));
         format!(
-            "{} members · {} service accounts · no public sign-up · 2FA is {}: {on} of {} turned it on.",
+            "{} members · {} service accounts · no public sign-up · 2FA is {}: {on} of {} turned it on. Open a member to change their roles.",
             h.len(),
             services.with(Vec::len),
             if req { "required" } else { "optional" },
@@ -244,14 +201,6 @@ pub fn Members() -> impl IntoView {
             projects.with(Vec::len).max(1)
         )
     };
-    let sel_member = Memo::new(move |_| {
-        s.members.with(|ms| {
-            selected
-                .get()
-                .and_then(|id| ms.iter().find(|m| m.id == id).cloned())
-        })
-    });
-
     view! {
         <div class="vx-head">
             <div class="vx-headtext">
@@ -290,7 +239,7 @@ pub fn Members() -> impl IntoView {
                     let m2 = m.clone();
                     view! {
                         <div role="row" style="border-bottom: 1px solid var(--rule);">
-                            <button type="button" class="vx-rowbtn" aria-pressed=move || (selected.get() == Some(id)).to_string() on:click=move |_| selected.set(Some(id))>
+                            <a class="vx-rowbtn" href=(m.kind == "human").then(|| format!("/org/members/{id}")) title=(m.kind == "human").then_some("Open roles and access")>
                                 <div style=move || format!("display: grid; {} width: 100%; align-items: center;", grid_cols())>
                                     <div class="vx-td" style="display: flex; gap: 10px; align-items: center;">
                                         <Avatar name=m.name.clone()/>
@@ -304,85 +253,12 @@ pub fn Members() -> impl IntoView {
                                     <div class="vx-td ln-mono vx-sm">{if m.kind == "service" { "—" } else if m.totp_enabled { "On" } else { "Off" }}</div>
                                     <div class="vx-td ln-muted vx-sm">{util::ago(m.last_login_at.as_deref())}</div>
                                 </div>
-                            </button>
+                            </a>
                         </div>
                     }
                 }
             </For>
         </div>
-
-        {move || sel_member.get().map(|m| {
-            bindings.track();
-            let uid = m.id;
-            let fixed = m.org_role == "owner" || m.org_role == "admin";
-            view! {
-                <section class="vx-section">
-                    <div class="vx-head">
-                        <h2 class="vx-h2">{format!("{} · per-environment access", m.name)}</h2>
-                        <span class="ln-muted">{format!("Project and environment roles override the org role ({}).", util::role_title(&m.org_role))}</span>
-                    </div>
-                    {fixed.then(|| view! { <p class="vx-p ln-muted">"Owners and org admins are Admin in every project and environment; bindings can't lower that."</p> })}
-                    {(!fixed).then(|| projects.get().into_iter().map(|p| {
-                        let envs = p.environments.clone();
-                        let n = envs.len();
-                        let grid = format!("grid-template-columns: 140px 150px repeat({n}, minmax(110px, 1fr)); min-width: {}px;", 290 + n * 120);
-                        let slug = p.slug.clone();
-                        let bs: Vec<RoleBinding> = bindings.with_untracked(|b| b.get(&slug).map(|v| v.iter().filter(|x| x.user.id == uid).cloned().collect()).unwrap_or_default());
-                        let proj_role = bs.iter().find(|b| b.environment.is_none()).map(|b| b.role.clone()).unwrap_or_else(|| "inherit".into());
-                        let pv = RwSignal::new(proj_role);
-                        let slug2 = slug.clone();
-                        Effect::new(move |prev: Option<String>| {
-                            let v = pv.get();
-                            if prev.is_some_and(|p| p != v) {
-                                set_binding(uid, slug2.clone(), None, v.clone());
-                            }
-                            v
-                        });
-                        view! {
-                            <div class="vx-sheet vx-scroll" role="table" aria-label=format!("Roles in {}", p.name)>
-                                <div class="vx-tr" role="row" style=grid.clone()>
-                                    <div class="vx-th" role="columnheader">"Project"</div>
-                                    <div class="vx-th" role="columnheader" style="border-left: 1px solid var(--rule);">"Project role"</div>
-                                    {envs.iter().map(|e| view! { <div class=if e.protected { "vx-th is-prod" } else { "vx-th" } role="columnheader" style="border-left: 1px solid var(--rule);">{e.slug.clone()}</div> }).collect_view()}
-                                </div>
-                                <div class="vx-tr" role="row" style=grid>
-                                    <div class="vx-td" role="rowheader" style="font-weight: 600;">{p.name.clone()}</div>
-                                    <div class="vx-td vx-bl">
-                                        <select class="ln-input vx-select-sm" aria-label=format!("Role in {}", p.name) disabled=move || !can_manage.get() on:change=move |ev| pv.set(event_target_value(&ev))>
-                                            {["inherit", "admin", "editor", "toggler", "viewer"].into_iter().map(|r| view! {
-                                                <option value=r selected=move || pv.get() == r>{if r == "inherit" { "No binding".to_string() } else { util::role_title(r) }}</option>
-                                            }).collect_view()}
-                                        </select>
-                                    </div>
-                                    {envs.into_iter().map(|e| {
-                                        let cur = bs.iter().find(|b| b.environment.as_deref() == Some(&e.slug)).map(|b| b.role.clone()).unwrap_or_else(|| "inherit".into());
-                                        let v = RwSignal::new(cur);
-                                        let (sl, es) = (slug.clone(), e.slug.clone());
-                                        let key = format!("{slug}/{}", e.slug);
-                                        Effect::new(move |prev: Option<String>| {
-                                            let x = v.get();
-                                            if prev.is_some_and(|p| p != x) {
-                                                set_binding(uid, sl.clone(), Some(es.clone()), x.clone());
-                                            }
-                                            x
-                                        });
-                                        view! {
-                                            <div class=move || { let (k, n) = flash.get(); if k == key && n > 0 { if n % 2 == 1 { "vx-td vx-bl vx-flash" } else { "vx-td vx-bl vx-flash-alt" } } else { "vx-td vx-bl" } }>
-                                                <select class="ln-input vx-select-sm" aria-label=format!("Role in {}", e.slug) disabled=move || !can_manage.get() on:change=move |ev| v.set(event_target_value(&ev))>
-                                                    {["inherit", "admin", "editor", "toggler", "viewer"].into_iter().map(|r| view! {
-                                                        <option value=r selected=move || v.get() == r>{if r == "inherit" { "Inherit".to_string() } else { util::role_title(r) }}</option>
-                                                    }).collect_view()}
-                                                </select>
-                                            </div>
-                                        }
-                                    }).collect_view()}
-                                </div>
-                            </div>
-                        }
-                    }).collect_view())}
-                </section>
-            }
-        })}
 
         <section class="vx-section">
             <div class="vx-head">

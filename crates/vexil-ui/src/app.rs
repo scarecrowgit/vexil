@@ -30,6 +30,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/p/:project/stale") view=StaleFlags/>
                     <Route path=path!("/p/:project/environments") view=Environments/>
                     <Route path=path!("/org/members") view=Members/>
+                    <Route path=path!("/org/members/:id") view=MemberPage/>
                     <Route path=path!("/org/tokens") view=Tokens/>
                     <Route path=path!("/org/audit") view=AuditLog/>
                     <Route path=path!("/org/import") view=ImportFlagsmith/>
