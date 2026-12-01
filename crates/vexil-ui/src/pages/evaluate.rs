@@ -158,8 +158,9 @@ pub fn EvaluateIdentity() -> impl IntoView {
         <form class="vx-sheet" style="padding: 24px; display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end;" on:submit=move |ev| { ev.prevent_default(); run.with_value(|f| f()); }>
             <div style="flex: 0 1 180px;"><Select label="Environment" value=env options=env_opts/></div>
             <div style="flex: 1 1 220px;"><TextField label="Identifier" mono=true value=identifier/></div>
-            <div style="flex: 1 1 260px;"><TextField label="Traits" mono=true value=traits helper="key=value, comma-separated. Not stored."/></div>
-            <div style="padding-bottom: 28px;"><Button variant="primary" submit=true loading=loading>"Evaluate"</Button></div>
+            <div style="flex: 1 1 260px;"><TextField label="Traits" mono=true value=traits/></div>
+            <div><Button variant="primary" submit=true loading=loading>"Evaluate"</Button></div>
+            <p class="vx-sm ln-muted" style="flex-basis: 100%; margin: 0;">"Traits: key=value, comma-separated. Nothing is stored."</p>
         </form>
         <div class="vx-split" style="gap: 24px;">
             <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px;">
