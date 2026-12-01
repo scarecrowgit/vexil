@@ -615,9 +615,6 @@ pub fn RoleStrip(#[prop(into)] project: Signal<String>) -> impl IntoView {
             <span style="color: var(--ink-muted); display: inline-flex;"><Icon name="shield"/></span>
             <Chip strong=true>{move || data.get().0}</Chip>
             <span class="vx-sm vx-strip-text">{move || data.get().1}</span>
-            <Show when=move || s.can_org("member.read")>
-                <a href="/org/members" class="vx-sm">"Role matrix"</a>
-            </Show>
         </div>
     }
 }

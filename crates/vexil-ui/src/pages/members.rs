@@ -8,27 +8,6 @@ use leptos::prelude::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-const ROLES: [&str; 4] = ["admin", "editor", "toggler", "viewer"];
-
-/// The compressed roles × actions matrix from 06-rbac-security.md.
-const CAN: [(&str, &str); 9] = [
-    (
-        "View flags, values and history",
-        "admin editor toggler viewer",
-    ),
-    (
-        "Turn flags on and off, change values",
-        "admin editor toggler",
-    ),
-    ("Set identity overrides", "admin editor toggler"),
-    ("Create, edit and archive flags", "admin editor"),
-    ("Edit segments and segment overrides", "admin editor"),
-    ("See client keys", "admin editor toggler"),
-    ("Issue and rotate server keys", "admin"),
-    ("Create, clone and protect environments", "admin"),
-    ("Approve changes in protected environments", "admin"),
-];
-
 #[component]
 pub fn Members() -> impl IntoView {
     let s = session();
@@ -36,7 +15,6 @@ pub fn Members() -> impl IntoView {
     let tab = RwSignal::new("people".to_string());
     let bindings = RwSignal::new(BTreeMap::<String, Vec<RoleBinding>>::new());
     let org = RwSignal::new(None::<OrgSettings>);
-    let highlight = RwSignal::new("editor".to_string());
     let refresh = RwSignal::new(0u64);
 
     let invite_open = RwSignal::new(false);
@@ -260,41 +238,6 @@ pub fn Members() -> impl IntoView {
             </For>
         </div>
 
-        <section class="vx-section">
-            <div class="vx-head">
-                <h2 class="vx-h2">"What each role can do"</h2>
-                <div style="width: 360px; max-width: 100%;">
-                    <SegmentedControl label="Highlight role" options=vec![("admin", "Admin"), ("editor", "Editor"), ("toggler", "Toggler"), ("viewer", "Viewer")] value=highlight/>
-                </div>
-            </div>
-            <div class="vx-sheet vx-scroll" role="table" aria-label="Permission matrix">
-                <div class="vx-tr" role="row" style="grid-template-columns: minmax(280px, 2fr) repeat(4, minmax(110px, 1fr)); min-width: 720px;">
-                    <div class="vx-th" role="columnheader">"Action"</div>
-                    {ROLES.into_iter().map(|r| view! {
-                        <div class="vx-th" role="columnheader" style=move || hl(r == highlight.get())>{r}</div>
-                    }).collect_view()}
-                </div>
-                {CAN.into_iter().map(|(label, who)| view! {
-                    <div class="vx-tr" role="row" style="grid-template-columns: minmax(280px, 2fr) repeat(4, minmax(110px, 1fr)); min-width: 720px;">
-                        <div class="vx-td" role="rowheader">{label}</div>
-                        {ROLES.into_iter().map(|r| {
-                            let yes = who.split(' ').any(|x| x == r);
-                            view! {
-                                <div class="vx-td" role="cell" style=move || hl(r == highlight.get())>
-                                    {if yes {
-                                        view! { <svg class="vx-icon" viewBox="0 0 24 24" role="img" aria-label="Allowed"><path d="M5 12l5 5 9-10"></path></svg> }.into_any()
-                                    } else {
-                                        view! { <span class="ln-muted" aria-label="Not allowed">"—"</span> }.into_any()
-                                    }}
-                                </div>
-                            }
-                        }).collect_view()}
-                    </div>
-                }).collect_view()}
-            </div>
-            <p class="vx-p ln-muted vx-sm">"API tokens inherit these rules and can never have more rights than the person who made them."</p>
-        </section>
-
         <Dialog open=invite_open title="Invite member" on_close=Callback::new(move |_| invite_open.set(false))>
             <div class="vx-col g16">
                 {move || match inv_url.get() {
@@ -320,13 +263,5 @@ pub fn Members() -> impl IntoView {
                 }}
             </div>
         </Dialog>
-    }
-}
-
-fn hl(on: bool) -> &'static str {
-    if on {
-        "background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--rule-strong); transition: background-color var(--duration-base) var(--ease-standard);"
-    } else {
-        "transition: background-color var(--duration-base) var(--ease-standard);"
     }
 }
