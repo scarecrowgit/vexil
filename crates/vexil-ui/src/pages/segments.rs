@@ -6,7 +6,7 @@ use crate::ds::*;
 use crate::preview;
 use crate::state::{session, toasts};
 use leptos::prelude::*;
-use leptos_router::hooks::{use_navigate, use_params_map};
+use leptos_router::hooks::{use_location, use_navigate, use_params_map};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -83,6 +83,7 @@ pub fn Segments() -> impl IntoView {
     let params = use_params_map();
     let selected = Memo::new(move |_| params.read().get("segment").unwrap_or_default());
     let navigate = use_navigate();
+    let loc = use_location();
     let s = session();
     let t = toasts();
 
@@ -131,7 +132,12 @@ pub fn Segments() -> impl IntoView {
                 Some(sg) => load(sg),
                 // Only an empty selection jumps to the first segment: a just-created segment may
                 // not be in the (still reloading) list yet.
-                None if sel.is_empty() => {
+                // Only on the bare /segments route: while leaving the page the params already lack
+                // `segment`, and jumping back here would fight the navigation away.
+                None if sel.is_empty()
+                    && loc.pathname.get_untracked().trim_end_matches('/')
+                        == format!("/p/{}/segments", project.get_untracked()) =>
+                {
                     if let Some(first) = l.first() {
                         navigate(
                             &format!("/p/{}/segments/{}", project.get_untracked(), first.name),
