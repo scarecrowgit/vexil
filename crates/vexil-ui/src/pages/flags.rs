@@ -281,7 +281,13 @@ pub fn FlagsMatrix() -> impl IntoView {
     let pending: RwSignal<Option<CellKey>> = RwSignal::new(None);
     let ask: RwSignal<Option<Vec<Op>>> = RwSignal::new(None);
     let selection: RwSignal<Vec<Op>> = RwSignal::new(vec![]);
-    let comment = RwSignal::new(util::storage_get("vexil.last_comment").unwrap_or_default());
+    let comment = RwSignal::new(String::new());
+    // A comment belongs to one change: start every dialog empty.
+    Effect::new(move |_| {
+        if ask.with(Option::is_some) {
+            comment.set(String::new());
+        }
+    });
     let saving = RwSignal::new(false);
     let also_linked = RwSignal::new(true);
 
@@ -434,7 +440,6 @@ pub fn FlagsMatrix() -> impl IntoView {
             return;
         };
         let c = comment.get_untracked();
-        util::storage_set("vexil.last_comment", &c);
         let chosen: Vec<Op> = if also_linked.get_untracked() || ops.len() == 1 {
             ops.clone()
         } else {

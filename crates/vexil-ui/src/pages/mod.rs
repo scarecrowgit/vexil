@@ -52,7 +52,13 @@ pub fn ConfirmProtected(
     #[prop(into)] busy: Signal<bool>,
 ) -> impl IntoView {
     use crate::ds::{Button, Dialog, Diff, TextField};
-    let comment = RwSignal::new(crate::util::storage_get("vexil.last_comment").unwrap_or_default());
+    let comment = RwSignal::new(String::new());
+    // A comment belongs to one change: start every dialog empty.
+    Effect::new(move |_| {
+        if req.with(Option::is_some) {
+            comment.set(String::new());
+        }
+    });
     let close = Callback::new(move |_| req.set(None));
     let no_comment = Signal::derive(move || comment.with(|c| c.trim().len() < 3));
     view! {
@@ -77,7 +83,6 @@ pub fn ConfirmProtected(
                         disabled=no_comment
                         on_click=Callback::new(move |_| {
                             let c = comment.get_untracked();
-                            crate::util::storage_set("vexil.last_comment", &c);
                             if let Some(r) = req.get_untracked() {
                                 r.on_confirm.run(c);
                             }
